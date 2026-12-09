@@ -29,3 +29,16 @@ jobs:
         with:
           name: softphone-sip-deb
           path: dist/*.deb
+
+  macos-dmg:
+    runs-on: macos-14   # Apple Silicon (arm64); o .dmg serve para Macs com chip M
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"   # build do python.org, com Tk 8.6
+      - run: bash packaging/build_mac.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: UniversalSimpleSIP-macos
+          path: dist/UniversalSimpleSIP.dmg
