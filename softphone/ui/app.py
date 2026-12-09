@@ -1,0 +1,346 @@
+"""Janela principal: menu, CallsPanel, abas (Discador/Histórico/Contatos) e barra de status.
+
+A UI só fala com a ``SoftphoneAPI`` e consome a fila ``api.events`` com ``after(50)``.
+Nada de rede, áudio ou I/O bloqueante na thread Tk.
+"""
+
+from __future__ import annotations
+
+import logging
+import queue
+import sys
+import threading
+import tkinter as tk
+from pathlib import Path
+from tkinter import messagebox, ttk
+from typing import TextIO
+
+from softphone import APP_NAME
+from softphone.core.events import (
+    AccountsChanged,
+    AudioFailure,
+    CallStateChanged,
+    ContactsChanged,
+    HistoryChanged,
+    IncomingCall,
+    LogLine,
+    RegistrationChanged,
+)
+from softphone.domain.enums import CallState
+from softphone.ui.accounts_dialog import AccountsDialog
+from softphone.ui import theme
+from softphone.ui.calls_panel import CallsPanel
+from softphone.ui.contacts_view import ContactsView
+from softphone.ui.dialpad import DialpadView
+from softphone.ui.history_view import HistoryView
+from softphone.ui.log_window import LogWindow
+from softphone.ui.menubar import MenuBar
+from softphone.ui.settings_dialog import SettingsDialog
+from softphone.ui.status_bar import StatusBar
+from softphone.ui.viewmodel import AccountsViewModel, CallsViewModel
+
+log = logging.getLogger(__name__)
+
+POLL_MS = 50
+MAX_EVENTS_PER_POLL = 300
+
+
+class LogSink:
+    """Copia ``LogLine`` para stderr e/ou arquivo numa thread própria (nunca na thread Tk)."""
+
+    def __init__(self, *, to_stderr: bool = False, path: Path | None = None) -> None:
+        self._q: queue.Queue[str | None] = queue.Queue()
+        self._stderr: TextIO | None = sys.stderr if to_stderr else None
+        self._path = path
+        self._thread = threading.Thread(target=self._run, name="log-sink", daemon=True)
+        self._thread.start()
+
+    def write(self, line: str) -> None:
+        self._q.put(line)
+
+    def _run(self) -> None:
+        fh = None
+        if self._path is not None:
+            try:
+                self._path.parent.mkdir(parents=True, exist_ok=True)
+                fh = open(self._path, "a", encoding="utf-8")
+            except OSError as exc:
+                print(f"Não foi possível abrir {self._path}: {exc}", file=sys.stderr)
+        while True:
+            line = self._q.get()
+            if line is None:
+                break
+            if self._stderr is not None:
+                print(line, file=self._stderr, flush=True)
+            if fh is not None:
+                fh.write(line + "\n")
+                fh.flush()
+        if fh is not None:
+            fh.close()
+
+    def close(self) -> None:
+        self._q.put(None)
+        self._thread.join(1.0)
+
+
+class SoftphoneApp:
+    def __init__(self, root: tk.Tk, api, *, demo: bool = False, log_sink: LogSink | None = None) -> None:
+        self.root, self.api, self.demo = root, api, demo
+        self._log_sink = log_sink
+        self.calls_vm = CallsViewModel()
+        self.accounts_vm = AccountsViewModel()
+        self._poll_job: str | None = None
+        self._closing = False
+        self._log_window: LogWindow | None = None
+        self._accounts_dialog: AccountsDialog | None = None
+
+        root.title(APP_NAME + (" (demonstração)" if demo else ""))
+        self._icons = theme.set_window_icon(root)
+        chosen = api.get_app_settings().theme  # "system" | "light" | "dark" (Configurações)
+        theme.apply(root, chosen if chosen in (theme.LIGHT, theme.DARK) else None)  # fontes e estilos (ver ui/theme.py)
+        px = theme.px
+        root.minsize(px(640), px(620))
+        width, height = px(780), min(px(860), max(px(620), root.winfo_screenheight() - 100))
+        root.geometry(f"{width}x{height}")
+        self._build_menu()
+
+        self.calls_panel = CallsPanel(root, self.calls_vm, api)
+        self.calls_panel.pack(fill="x")
+        self.status_bar = StatusBar(root, on_register=api.register)
+        self.status_bar.pack(side="bottom", fill="x")
+        ttk.Separator(root).pack(side="bottom", fill="x")
+        self.notebook = ttk.Notebook(root)
+        self.notebook.pack(fill="both", expand=True, padx=0, pady=(0, 0))
+        self.dialpad = DialpadView(self.notebook, on_call=self.place_call, on_dtmf=self._dtmf)
+        self.history_view = HistoryView(
+            self.notebook, api, on_call=self.place_call, on_add_contact=self._add_contact,
+            get_accounts=lambda: self.accounts_vm.rows, on_status=self._status_message,
+        )
+        self.contacts_view = ContactsView(
+            self.notebook, api, on_call=self.place_call, get_accounts=lambda: self.accounts_vm.rows,
+            on_status=self._status_message,
+        )
+        self.notebook.add(self.dialpad, text="Discador")
+        self.notebook.add(self.history_view, text="Histórico")
+        self.notebook.add(self.contacts_view, text="Contatos")
+        self.notebook.enable_traversal()  # Ctrl+Tab / Ctrl+Shift+Tab trocam de aba
+
+        root.bind("<Escape>", self._escape)
+        root.bind("<Control-l>", lambda _e: self._focus_number())
+        root.bind("<Control-n>", lambda _e: self._add_contact("", ""))
+        root.bind("<Control-q>", lambda _e: self.close())
+        root.bind("<Control-comma>", lambda _e: self.open_settings())
+        root.bind("<F10>", lambda _e: self.menubar.post(0))
+        for i, view in enumerate((self.dialpad, self.history_view, self.contacts_view), start=1):
+            root.bind(f"<Control-Key-{i}>", lambda _e, v=view: self._select_tab(v))
+        root.protocol("WM_DELETE_WINDOW", self.close)
+        self.reload_accounts()
+        self.calls_vm.load(api.list_calls())
+        self.calls_panel.refresh()
+        self.dialpad.focus_number()
+        root.after_idle(self._fit_height)
+        self._poll_job = root.after(POLL_MS, self._poll)
+
+    def _status_message(self, text: str) -> None:
+        self.status_bar.show_message(text, 3.0)
+
+    def _fit_height(self) -> None:
+        """Cresce a janela (nunca encolhe) quando o conteúdo pede mais altura, p. ex. com fonte maior ou várias chamadas."""
+        try:
+            self.root.update_idletasks()
+            need = self.root.winfo_reqheight()
+            if need > self.root.winfo_height():
+                cap = max(self.root.winfo_screenheight() - 80, 400)
+                width = max(self.root.winfo_width(), self.root.winfo_reqwidth())
+                self.root.geometry(f"{width}x{min(need, cap)}")
+        except tk.TclError:
+            pass
+
+    # ---------------------------------------------------------------- menu
+    def _build_menu(self) -> None:
+        """Barra de menu própria (``MenuBar``): Arquivo, Contas e Ferramentas à esquerda; a logo à direita."""
+        self.menubar = MenuBar(self.root)
+        self.menubar.pack(side="top", fill="x")
+        ttk.Separator(self.root).pack(side="top", fill="x")
+        file_menu = self.menubar.add_menu("Arquivo", 0)
+        file_menu.add_command(label="Sair", command=self.close, accelerator="Ctrl+Q")
+        accounts_menu = self.menubar.add_menu("Contas", 0)
+        accounts_menu.add_command(label="Gerenciar contas...", command=self.open_accounts)
+        accounts_menu.add_separator()
+        accounts_menu.add_command(label="Registrar conta ativa", command=lambda: self.api.register(None))
+        accounts_menu.add_command(label="Cancelar registro", command=lambda: self.api.unregister(None))
+        accounts_menu.configure(postcommand=lambda: self._refresh_accounts_menu(accounts_menu))
+        tools = self.menubar.add_menu("Ferramentas", 0)
+        tools.add_command(label="Configurações...", command=self.open_settings, accelerator="Ctrl+,")
+        tools.add_command(label="Log SIP", command=self.open_log)
+        self.menubar.set_logo()
+
+    def _refresh_accounts_menu(self, menu: tk.Menu) -> None:
+        """Rótulos conforme o modo: registro único (só a conta ativa) ou todas as contas."""
+        try:
+            single = self.api.get_app_settings().single_registration
+        except Exception:
+            single = True
+        register, unregister = ("Registrar conta ativa", "Cancelar registro") if single else (
+            "Registrar todas as contas", "Cancelar registro de todas")
+        menu.entryconfigure(2, label=register)
+        menu.entryconfigure(3, label=unregister)
+
+    # ---------------------------------------------------------------- ações
+    def place_call(self, number: str, account_id: str | None = None) -> None:
+        number = number.strip()
+        if not number:
+            return
+        self.api.call(number, account_id)
+        self.dialpad.set_number("")
+
+    def _dtmf(self, digit: str) -> bool:
+        active = self.calls_vm.active_connected
+        if active is None:
+            return False
+        self.api.send_dtmf(active.call_id, digit)
+        return True
+
+    def _escape(self, _event: tk.Event) -> None:
+        active = self.calls_vm.active
+        if active is not None:
+            self.api.hangup(active.call_id)
+
+    def _focus_number(self) -> None:
+        self.notebook.select(self.dialpad)
+        self.dialpad.focus_number()
+
+    def _select_tab(self, view: tk.Misc) -> None:
+        self.notebook.select(view)
+
+    def _add_contact(self, number: str, name: str) -> None:
+        self.notebook.select(self.contacts_view)
+        self.contacts_view.add_contact(number, name)
+
+    def open_accounts(self) -> None:
+        if self._accounts_dialog is not None and self._accounts_dialog.winfo_exists():
+            self._accounts_dialog.lift()
+            return
+        self._accounts_dialog = AccountsDialog(self.root, self.api, self.accounts_vm)
+
+    def open_settings(self) -> None:
+        SettingsDialog(self.root, self.api)
+
+    def open_log(self) -> None:
+        if self._log_window is not None and self._log_window.winfo_exists():
+            self._log_window.lift()
+            return
+        self._log_window = LogWindow(self.root, self.api)
+
+    # ---------------------------------------------------------------- dados
+    def reload_accounts(self) -> None:
+        self.accounts_vm.load(self.api.list_accounts(), self.api.get_account_statuses())
+        self._refresh_account_views()
+
+    def _refresh_account_views(self) -> None:
+        self.status_bar.set_rows(self.accounts_vm.rows)
+        self.dialpad.set_accounts(self.accounts_vm.rows)
+        if self._accounts_dialog is not None and self._accounts_dialog.winfo_exists():
+            self._accounts_dialog.refresh()
+
+    # ---------------------------------------------------------------- eventos
+    def _poll(self) -> None:
+        self._poll_job = None
+        if self._closing:
+            return
+        for _ in range(MAX_EVENTS_PER_POLL):
+            try:
+                event = self.api.events.get_nowait()
+            except queue.Empty:
+                break
+            try:
+                self.dispatch(event)
+            except Exception:  # um evento ruim nunca para a UI
+                log.exception("Falha ao tratar o evento %r", event)
+        if not self._closing:
+            self._poll_job = self.root.after(POLL_MS, self._poll)
+
+    def dispatch(self, event: object) -> None:
+        if isinstance(event, (IncomingCall, CallStateChanged)):
+            self.calls_vm.apply(event)
+            self.calls_panel.refresh()
+            self._fit_height()
+            if isinstance(event, IncomingCall):
+                self._notify_incoming(event)
+            elif event.state == CallState.ENDED and event.reason and event.end_reason is not None:
+                if event.end_reason.value in ("FAILED", "BUSY", "REJECTED_REMOTE", "TIMEOUT", "NETWORK_ERROR"):
+                    self.status_bar.show_message(f"Chamada para {event.remote_number}: {event.reason}")
+            if isinstance(event, CallStateChanged):
+                self.accounts_vm_changed_by_calls()
+        elif isinstance(event, RegistrationChanged):
+            if self.accounts_vm.apply(event):
+                self._refresh_account_views()
+        elif isinstance(event, AccountsChanged):
+            self.reload_accounts()
+            self.history_view.refresh_accounts()
+            self.contacts_view.refresh()
+        elif isinstance(event, HistoryChanged):
+            self.history_view.refresh()
+        elif isinstance(event, ContactsChanged):
+            self.contacts_view.refresh()
+        elif isinstance(event, AudioFailure):
+            self.status_bar.show_message(event.message)
+        elif isinstance(event, LogLine):
+            if self._log_sink is not None:
+                self._log_sink.write(event.text)
+            if self._log_window is not None and self._log_window.winfo_exists():
+                self._log_window.handle_event(event)
+
+    def accounts_vm_changed_by_calls(self) -> None:
+        """Ponto de extensão: nada a refazer (``active_calls`` só aparece em diálogos que releem a API)."""
+
+    def _notify_incoming(self, event: IncomingCall) -> None:
+        try:
+            self.root.bell()
+            if self.root.state() == "iconic":
+                self.root.deiconify()
+            self.root.lift()
+        except tk.TclError:
+            pass
+
+    # ---------------------------------------------------------------- encerramento
+    def close(self) -> None:
+        if self._closing:
+            return
+        self._closing = True
+        if self._poll_job is not None:
+            try:
+                self.root.after_cancel(self._poll_job)
+            except tk.TclError:
+                pass
+        self.root.withdraw()  # a janela some antes; stop() pode bloquear até stop_timeout
+        self.root.update_idletasks()
+        try:
+            self.api.stop()
+        except Exception:
+            log.exception("Falha ao parar o serviço")
+        if self._log_sink is not None:
+            self._log_sink.close()
+        self.root.destroy()
+
+
+def run(api, *, demo: bool = False, log_sink: LogSink | None = None) -> int:
+    """Cria a janela, roda o mainloop e devolve o código de saída."""
+    root = tk.Tk(className="softphone")  # WM_CLASS "Softphone": casa com StartupWMClass do .desktop
+    app = SoftphoneApp(root, api, demo=demo, log_sink=log_sink)
+    try:
+        root.mainloop()
+    except KeyboardInterrupt:
+        app.close()
+    return 0
+
+
+def show_fatal(title: str, message: str) -> None:
+    """Mensagem de erro de inicialização (ex.: banco novo demais)."""
+    try:
+        root = tk.Tk()
+        root.withdraw()
+        messagebox.showerror(title, message, parent=root)
+        root.destroy()
+    except tk.TclError:
+        pass
