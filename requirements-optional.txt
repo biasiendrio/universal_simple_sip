@@ -1,0 +1,11 @@
+# Dependências OPCIONAIS do softphone (o caminho obrigatório usa só a biblioteca padrão).
+# Instalar: pip install -r requirements-optional.txt
+#
+# Áudio real (preferido). Também exige a biblioteca do sistema:
+#   sudo apt install libportaudio2
+# Sem ele, o backend "auto" cai para parec/paplay (ou arecord/aplay) e, por fim, para o nulo (mudo).
+sounddevice>=0.4
+
+# Guardar senhas no chaveiro do sistema (SecretService/KWallet) em vez do arquivo
+# secrets.json em texto claro (permissão 0600).
+keyring>=24
