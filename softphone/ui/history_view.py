@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sys
 import tkinter as tk
 from tkinter import ttk
 from typing import Callable
@@ -75,8 +76,12 @@ class HistoryView(ttk.Frame):
         self.tree.bind("<Double-1>", lambda _e: self._call_selected())
         self.tree.bind("<Return>", lambda _e: self._call_selected())
         self.tree.bind("<Delete>", lambda _e: self._delete())
-        self.tree.bind("<Button-3>", self._select_under_pointer)
-        self.tree.bind("<ButtonRelease-3>", self._popup)  # ao soltar: abrir no press fazia o release acionar "Ligar"
+        if sys.platform == "darwin":  # botão direito = Button-2 (ou Ctrl+clique); o menu nativo do Aqua abre no press
+            for seq in ("<Button-2>", "<Control-Button-1>"):
+                self.tree.bind(seq, self._popup)
+        else:
+            self.tree.bind("<Button-3>", self._select_under_pointer)
+            self.tree.bind("<ButtonRelease-3>", self._popup)  # ao soltar: abrir no press fazia o release acionar "Ligar"
         self.tree.bind("<Control-c>", self._copy_key)
         self.tree.bind("<<TreeviewSelect>>", lambda _e: self._sync_buttons())
         self.refresh_accounts()

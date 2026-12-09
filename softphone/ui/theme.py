@@ -190,6 +190,8 @@ def detect_scheme(
         forced = env.get("SOFTPHONE_THEME", "").strip().lower()
         if forced in (LIGHT, DARK):
             return forced
+        if sys.platform == "darwin" and environ is None and gsettings is None:
+            return _macos_scheme()
         gtk_theme = env.get("GTK_THEME", "").strip().lower()
         if gtk_theme:
             return DARK if ("dark" in gtk_theme) else LIGHT
@@ -213,6 +215,17 @@ PREFERRED_FAMILY = "Ubuntu Mono"
 _FALLBACK_FAMILIES = ("Inter", "Cantarell", "Noto Sans", "Ubuntu", "Open Sans", "DejaVu Sans", "Liberation Sans", "Segoe UI", "Helvetica Neue")
 
 
+def _macos_scheme(run: Callable[..., "subprocess.CompletedProcess[str]"] | None = None) -> str:
+    """Tema do macOS: ``defaults read -g AppleInterfaceStyle`` imprime ``Dark`` no modo escuro; no claro o comando falha."""
+    try:
+        out = (run or subprocess.run)(
+            ["defaults", "read", "-g", "AppleInterfaceStyle"], capture_output=True, text=True, timeout=1.5, check=False
+        )
+        return DARK if out.returncode == 0 and "dark" in out.stdout.lower() else LIGHT
+    except (OSError, subprocess.SubprocessError):
+        return LIGHT
+
+
 def _windows_scheme() -> str:
     """Tema do Windows 10/11 (``AppsUseLightTheme`` = 0 é escuro). Nunca levanta."""
     try:
@@ -227,8 +240,33 @@ def _windows_scheme() -> str:
         return LIGHT
 
 
+def _load_fonts_macos() -> None:
+    """macOS: registra as fontes embutidas só para este processo (CoreText, escopo de processo)."""
+    import ctypes
+    import ctypes.util
+
+    cf = ctypes.cdll.LoadLibrary(ctypes.util.find_library("CoreFoundation"))
+    ct = ctypes.cdll.LoadLibrary(ctypes.util.find_library("CoreText"))
+    cf.CFURLCreateFromFileSystemRepresentation.restype = ctypes.c_void_p
+    cf.CFURLCreateFromFileSystemRepresentation.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_long, ctypes.c_bool]
+    ct.CTFontManagerRegisterFontsForURL.restype = ctypes.c_bool
+    ct.CTFontManagerRegisterFontsForURL.argtypes = [ctypes.c_void_p, ctypes.c_uint32, ctypes.c_void_p]
+    kscope_process = 1
+    for f in sorted((ASSETS_DIR / "fonts").glob("*.ttf")):
+        raw = str(f).encode()
+        url = cf.CFURLCreateFromFileSystemRepresentation(None, raw, len(raw), False)
+        if url:
+            ct.CTFontManagerRegisterFontsForURL(url, kscope_process, None)
+
+
 def load_bundled_fonts() -> None:
-    """No Windows registra, só para este processo, as fontes Ubuntu Mono embutidas (ui/assets/fonts)."""
+    """Windows e macOS: registra, só para este processo, as fontes Ubuntu Mono embutidas (ui/assets/fonts)."""
+    if sys.platform == "darwin":
+        try:
+            _load_fonts_macos()
+        except Exception:
+            log.debug("Falha ao carregar fontes embutidas (macOS)", exc_info=True)
+        return
     if sys.platform != "win32":
         return
     try:

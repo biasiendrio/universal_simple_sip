@@ -7,7 +7,7 @@
 **Softphone SIP leve, com várias contas e várias chamadas, em Python puro.**
 
 ![Python](https://img.shields.io/badge/python-3.10%2B-blue)
-![Plataformas](https://img.shields.io/badge/Linux%20%7C%20Windows-lightgrey)
+![Plataformas](https://img.shields.io/badge/Linux%20%7C%20Windows%20%7C%20macOS-lightgrey)
 ![Interface](https://img.shields.io/badge/interface-Tkinter-informational)
 ![Licença](https://img.shields.io/badge/licença-GPL--3.0-blue)
 ![Versão](https://img.shields.io/badge/versão-0.2.0-green)
@@ -46,6 +46,18 @@ softphone
 
 Baixe o `UniversalSimpleSIP.exe` na página de [Releases](../../releases) e abra.
 O Windows pode mostrar o aviso do SmartScreen e do firewall (o app usa UDP): é esperado, o executável não é assinado.
+
+### macOS
+
+Baixe o `UniversalSimpleSIP.dmg` na página de [Releases](../../releases), abra e arraste o app para **Aplicativos**.
+Como o app não é assinado pela Apple, na primeira abertura use **clique direito > Abrir** (ou, no Terminal,
+`xattr -cr /Applications/UniversalSimpleSIP.app`). O macOS vai pedir permissão para o microfone: aceite.
+
+Para gerar o `.dmg` num Mac, com o Python do [python.org](https://www.python.org/downloads/macos/) instalado:
+
+```bash
+bash packaging/build_mac.sh
+```
 
 ### Pelo código-fonte
 

@@ -17,10 +17,12 @@ LOGS_DIRNAME = "logs"
 
 
 def default_home() -> Path:
-    """Diretório de dados padrão: ``%APPDATA%\\UniversalSimpleSIP`` no Windows, ``~/.config/softphone`` nos demais."""
+    """Diretório de dados padrão: ``%APPDATA%\\UniversalSimpleSIP`` no Windows, ``~/Library/Application Support/UniversalSimpleSIP`` no macOS, ``~/.config/softphone`` nos demais."""
     if sys.platform == "win32":
         base = os.environ.get("APPDATA")
         return (Path(base) if base else Path.home() / "AppData" / "Roaming") / "UniversalSimpleSIP"
+    if sys.platform == "darwin":
+        return Path.home() / "Library" / "Application Support" / "UniversalSimpleSIP"
     return Path.home() / ".config" / "softphone"
 
 
