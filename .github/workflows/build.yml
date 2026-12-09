@@ -1,0 +1,31 @@
+name: build
+# Gera o .exe (Windows) e o .deb (Ubuntu). Rode em Actions > build > Run workflow, ou crie uma tag v*.
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+
+jobs:
+  windows-exe:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install pyinstaller sounddevice keyring
+      - run: pyinstaller --noconfirm --clean packaging/universal_simple_sip.spec
+      - uses: actions/upload-artifact@v4
+        with:
+          name: UniversalSimpleSIP-windows
+          path: dist/UniversalSimpleSIP.exe
+
+  linux-deb:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: bash packaging/build_deb.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: softphone-sip-deb
+          path: dist/*.deb
