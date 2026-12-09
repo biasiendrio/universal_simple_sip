@@ -1,0 +1,12 @@
+__pycache__/
+*.pyc
+.venv*/
+build/
+dist/
+*.spec.bak
+*.db
+*.log
+secrets.json
+config.json
+.DS_Store
+PENDENCIAS.md
