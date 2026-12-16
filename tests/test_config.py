@@ -135,7 +135,7 @@ class SerializationTest(unittest.TestCase):
     def test_settings_dict_has_version_2(self):
         d = settings_to_dict(AppSettings(accounts=[acc()]))
         self.assertEqual(d["version"], 2)
-        self.assertEqual(set(d), {"version", "accounts", "default_account_id", "audio", "max_calls", "reject_code", "sip_trace", "single_registration", "theme"})
+        self.assertEqual(set(d), {"version", "accounts", "default_account_id", "audio", "max_calls", "reject_code", "sip_trace", "single_registration", "theme", "ui_font", "digit_font"})
 
     def test_settings_roundtrip(self):
         s = AppSettings(accounts=[acc(), acc(id="acc-2", username="2")], default_account_id="acc-2",

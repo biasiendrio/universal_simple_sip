@@ -58,10 +58,14 @@ EOF
 cat > "$STAGE/usr/share/doc/$PKG/copyright" <<EOF
 Universal Simple SIP — GNU General Public License versão 3 (texto completo em /usr/share/common-licenses/GPL-3).
 
-As fontes Ubuntu Mono embutidas (softphone/ui/assets/fonts/) são Copyright Canonical Ltd,
-sob a Ubuntu Font Licence 1.0: texto em /usr/share/doc/$PKG/UFL.txt
+Fontes embutidas (softphone/ui/assets/fonts/):
+ - Ubuntu Mono: Copyright Canonical Ltd, Ubuntu Font Licence 1.0 (/usr/share/doc/$PKG/UFL.txt)
+ - Inter: Copyright The Inter Project Authors, SIL Open Font License 1.1 (/usr/share/doc/$PKG/OFL-Inter.txt)
+ - JetBrains Mono: Copyright The JetBrains Mono Project Authors, SIL Open Font License 1.1 (/usr/share/doc/$PKG/OFL-JetBrainsMono.txt)
 EOF
-install -m 644 "$ROOT/softphone/ui/assets/fonts/UFL.txt" "$STAGE/usr/share/doc/$PKG/UFL.txt"
+for lic in UFL.txt OFL-Inter.txt OFL-JetBrainsMono.txt; do
+  install -m 644 "$ROOT/softphone/ui/assets/fonts/$lic" "$STAGE/usr/share/doc/$PKG/$lic"
+done
 
 # --- metadados ---
 SIZE_KB="$(du -sk "$STAGE" | cut -f1)"

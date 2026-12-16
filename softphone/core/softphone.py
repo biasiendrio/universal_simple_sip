@@ -569,6 +569,8 @@ class SoftphoneService:
             self._settings.sip_trace = s.sip_trace
             self._settings.single_registration = s.single_registration
             self._settings.theme = s.theme
+            self._settings.ui_font = s.ui_font
+            self._settings.digit_font = s.digit_font
         self.tracer.set_stream(s.sip_trace)
 
         def run() -> None:

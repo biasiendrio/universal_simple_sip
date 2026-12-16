@@ -51,6 +51,9 @@ class AppSettings:
     single_registration: bool = True
     # "system" (segue o sistema), "light" ou "dark". Aplicado na abertura do app.
     theme: str = "system"
+    # Fonte da interface e fonte do número/dígitos: um valor de ``VALID_FONTS``.
+    ui_font: str = "inter"
+    digit_font: str = "jetbrains_mono"
 
 
 # Campos cuja mudança exige reabrir o socket/registro (bloqueados com chamadas ativas).
@@ -67,6 +70,9 @@ NETWORK_FIELDS = (
 
 
 VALID_THEMES = ("system", "light", "dark")
+VALID_FONTS = ("system", "inter", "jetbrains_mono", "ubuntu_mono")
+# Nome da família de cada fonte embutida ("system" não tem família própria).
+FONT_FAMILIES = {"inter": "Inter", "jetbrains_mono": "JetBrains Mono", "ubuntu_mono": "Ubuntu Mono"}
 
 
 def new_account_id() -> str:
@@ -127,6 +133,10 @@ def validate_app_settings(s: AppSettings) -> list[str]:
         errors.append("Registrar apenas uma conta por vez deve ser verdadeiro ou falso.")
     if s.theme not in VALID_THEMES:
         errors.append("O tema deve ser system, light ou dark.")
+    if s.ui_font not in VALID_FONTS:
+        errors.append("A fonte da interface deve ser system, inter, jetbrains_mono ou ubuntu_mono.")
+    if s.digit_font not in VALID_FONTS:
+        errors.append("A fonte do número deve ser system, inter, jetbrains_mono ou ubuntu_mono.")
     if not _is_int(s.max_calls) or not MIN_MAX_CALLS <= s.max_calls <= MAX_MAX_CALLS:
         errors.append(f"O máximo de chamadas deve estar entre {MIN_MAX_CALLS} e {MAX_MAX_CALLS}.")
     if s.reject_code not in VALID_REJECT_CODES:

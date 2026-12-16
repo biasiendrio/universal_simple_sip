@@ -10,3 +10,8 @@ secrets.json
 config.json
 .DS_Store
 PENDENCIAS.md
+GIT/
+GIT-atualizacao/
+CLAUDE.md
+.claude/
+docs/specs/

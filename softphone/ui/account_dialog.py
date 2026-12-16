@@ -89,13 +89,15 @@ class AccountDialog(tk.Toplevel):
         # aviso de senha em texto claro (destacado: moldura âmbar, ícone e título, não só cor)
         info = api.get_secret_storage_info()
         first, second = formatting.secret_warning(info.kind, info.location)
-        pal = theme.palette()
-        warn_bg, warn_fg = theme.mix(pal.surface, pal.warning, 0.28), pal.fg
-        box = tk.Frame(body, bg=warn_bg, highlightbackground=pal.warning, highlightthickness=1)
+        box = tk.Frame(body, highlightthickness=1)
         box.grid(row=row, column=0, columnspan=3, sticky="ew", pady=(px(16), px(4)))
-        tk.Label(box, text="Atenção: segurança da senha", bg=warn_bg, fg=warn_fg, font=theme.font("bold"), anchor="w").pack(fill="x", padx=px(12), pady=(px(8), 0))
-        self.warning_label = tk.Label(box, text=f"{first}\n{second}", bg=warn_bg, fg=warn_fg, justify="left", anchor="w", wraplength=px(520), font=theme.font("base"))
+        self._warn_box = box
+        self._warn_title = tk.Label(box, text="Atenção: segurança da senha", anchor="w")
+        self._warn_title.pack(fill="x", padx=px(12), pady=(px(8), 0))
+        self.warning_label = tk.Label(box, text=f"{first}\n{second}", justify="left", anchor="w", wraplength=px(520))
         self.warning_label.pack(fill="x", padx=px(12), pady=(px(2), px(8)))
+        self._restyle_warning()
+        box.bind("<<ThemeChanged>>", lambda _e: self._restyle_warning(), add="+")
         row += 1
 
         self.error = ttk.Label(body, text="", style="Error.TLabel", wraplength=px(520), justify="left")
@@ -109,6 +111,17 @@ class AccountDialog(tk.Toplevel):
         theme.setup_dialog(self, master)
         self.entries["label"].focus_set()
         self.grab_set()
+
+    def _restyle_warning(self) -> None:
+        """Cores e fontes do aviso âmbar a partir da paleta atual (também ao trocar o tema ao vivo)."""
+        try:
+            pal = theme.palette()
+            bg = theme.mix(pal.surface, pal.warning, 0.28)
+            self._warn_box.configure(bg=bg, highlightbackground=pal.warning)
+            self._warn_title.configure(bg=bg, fg=pal.fg, font=theme.font("bold"))
+            self.warning_label.configure(bg=bg, fg=pal.fg, font=theme.font("base"))
+        except tk.TclError:
+            pass
 
     # ---- leitura/validação ----
     def _int(self, key: str, name: str, errors: list[str]) -> int:

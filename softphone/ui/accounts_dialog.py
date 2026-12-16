@@ -18,7 +18,7 @@ class AccountsDialog(tk.Toplevel):
         super().__init__(master)
         self._api, self._vm = api, vm
         self.title("Contas")
-        self.transient(master.winfo_toplevel())
+        theme.window_style(self, master, resizable=True)
         px = theme.px
         self.geometry(f"{px(860)}x{px(400)}")
         self.minsize(px(640), px(300))

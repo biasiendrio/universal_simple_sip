@@ -107,7 +107,7 @@ class SoftphoneAPI(Protocol):
     def get_app_settings(self) -> AppSettings: ...
 
     def set_app_settings(self, s: AppSettings) -> None:
-        """max_calls (1 a 8), reject_code."""
+        """max_calls (1 a 8), reject_code, sip_trace, single_registration, theme, ui_font, digit_font."""
 
     def get_secret_storage_info(self) -> SecretStorageInfo: ...
 

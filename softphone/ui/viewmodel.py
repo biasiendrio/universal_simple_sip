@@ -207,6 +207,11 @@ class CallsViewModel:
         return sorted(self._items.values(), key=lambda i: (rank(i), i.seq))
 
     @property
+    def has_calls(self) -> bool:
+        """Há alguma chamada não encerrada (o painel de chamadas só aparece então)."""
+        return bool(self._items)
+
+    @property
     def active(self) -> CallItem | None:
         for item in self._items.values():
             if item.is_active:
@@ -239,6 +244,38 @@ class CallsViewModel:
 
     def __len__(self) -> int:
         return len(self._items)
+
+
+# ---------------------------------------------------------------- discador e abas
+TABS: tuple[tuple[str, str], ...] = (("dial", "Discador"), ("history", "Histórico"), ("contacts", "Contatos"))
+
+
+def tab_for_index(index: int) -> str | None:
+    """Chave da aba (``dial``/``history``/``contacts``) ou ``None`` se o índice não existe."""
+    return TABS[index][0] if 0 <= index < len(TABS) else None
+
+
+class DialpadModel:
+    """Regras do campo do número (sem Tk). O campo aceita qualquer texto, até ``MAX_LEN`` caracteres."""
+
+    KEYS: tuple[str, ...] = ("1", "2", "3", "4", "5", "6", "7", "8", "9", "*", "0", "#")
+    MAX_LEN = 20
+
+    @classmethod
+    def clamp(cls, text: str) -> str:
+        return text[: cls.MAX_LEN]
+
+    @staticmethod
+    def can_call(text: str) -> bool:
+        return bool(text.strip())
+
+    @classmethod
+    def press(cls, text: str, key: str) -> str:
+        return cls.clamp(text + key)
+
+    @staticmethod
+    def backspace(text: str) -> str:
+        return text[:-1]
 
 
 # ---------------------------------------------------------------- contas

@@ -251,7 +251,7 @@ class SingleRegistrationE2E(E2ECase):
         self.wait_reg(idb, RegState.REGISTERED)
         self.svc.set_app_settings(dataclasses.replace(self.svc.get_app_settings(), single_registration=True))
         self.wait_reg(idb, RegState.UNREGISTERED)
-        self.assertEqual(self.state_of(ida), RegState.REGISTERED)
+        self.wait_reg(ida, RegState.REGISTERED)  # o core re-registra a A via _register_single
         wait_until(lambda: ConfigStore(self.home).load().single_registration is True)
 
     def test_setting_false_is_persisted_and_multi_register_comes_back(self):

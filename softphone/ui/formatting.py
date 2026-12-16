@@ -44,12 +44,12 @@ END_REASON_TEXT: dict[str, str] = {
 
 DIRECTION_TEXT: dict[str, str] = {"in": "Recebida", "out": "Realizada", "missed": "Perdida"}
 
-# Chave de cor do chip de registro -> cor (ponto). O texto do estado sempre acompanha a cor.
+# Chave de cor do chip de registro -> campo da paleta (``theme.chip_color`` resolve a cor). O texto do estado sempre acompanha a cor.
 CHIP_COLORS: dict[str, str] = {
-    "gray": "#9e9e9e",
-    "yellow": "#f2b600",
-    "green": "#2e9e44",
-    "red": "#d32f2f",
+    "gray": "dot_gray",
+    "yellow": "dot_yellow",
+    "green": "dot_green",
+    "red": "dot_red",
 }
 
 

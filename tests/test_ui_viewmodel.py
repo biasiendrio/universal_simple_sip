@@ -182,6 +182,97 @@ class CallsViewModelTest(unittest.TestCase):
             self.assertLessEqual(len([r for r in self.m.rows if r.is_active]), 1)
 
 
+class HasCallsTest(unittest.TestCase):
+    def setUp(self):
+        self.m = vm.CallsViewModel()
+
+    def test_empty_has_no_calls(self):
+        self.assertFalse(self.m.has_calls)
+
+    def test_one_call(self):
+        self.m.apply(ev("a", S.DIALING, active=True))
+        self.assertTrue(self.m.has_calls)
+
+    def test_many_calls_and_incoming_count(self):
+        self.m.apply(ev("a", S.CONNECTED, active=True))
+        self.m.apply(ev("b", S.HELD))
+        self.m.apply(inc("c"))
+        self.assertTrue(self.m.has_calls)
+        self.assertEqual(len(self.m), 3)
+
+    def test_incoming_alone_shows_panel(self):
+        self.m.apply(inc("c"))
+        self.assertTrue(self.m.has_calls)
+
+    def test_after_all_end_is_false_again(self):
+        self.m.apply(ev("a", S.CONNECTED, active=True))
+        self.m.apply(ev("b", S.HELD))
+        self.m.apply(ev("a", S.ENDED))
+        self.assertTrue(self.m.has_calls)  # ainda resta a "b"
+        self.m.apply(ev("b", S.ENDED))
+        self.assertFalse(self.m.has_calls)
+
+    def test_ended_event_for_unknown_call_keeps_false(self):
+        self.m.apply(ev("zzz", S.ENDED))
+        self.assertFalse(self.m.has_calls)
+
+    def test_load_snapshot_and_reload_empty(self):
+        self.m.load([ev("a", S.CONNECTED, active=True)])
+        self.assertTrue(self.m.has_calls)
+        self.m.load([])
+        self.assertFalse(self.m.has_calls)
+
+
+class DialpadModelTest(unittest.TestCase):
+    M = vm.DialpadModel
+
+    def test_keys_layout_3x4(self):
+        self.assertEqual(self.M.KEYS, ("1", "2", "3", "4", "5", "6", "7", "8", "9", "*", "0", "#"))
+        self.assertEqual(len(set(self.M.KEYS)), 12)
+
+    def test_clamp_to_20(self):
+        self.assertEqual(self.M.MAX_LEN, 20)
+        self.assertEqual(self.M.clamp("1" * 25), "1" * 20)
+        self.assertEqual(self.M.clamp("1" * 20), "1" * 20)
+        self.assertEqual(self.M.clamp(""), "")
+
+    def test_can_call_only_requires_non_empty(self):
+        self.assertFalse(self.M.can_call(""))
+        self.assertFalse(self.M.can_call("   "))
+        self.assertTrue(self.M.can_call("0"))
+        # campo aceita qualquer texto (decisão 7): URI, letras, símbolos
+        self.assertTrue(self.M.can_call("sip:ana@pbx.local"))
+        self.assertTrue(self.M.can_call("+55 (11) 9999-0000"))
+        self.assertTrue(self.M.can_call("abc"))
+
+    def test_press_appends_and_clamps(self):
+        self.assertEqual(self.M.press("", "1"), "1")
+        self.assertEqual(self.M.press("12", "#"), "12#")
+        self.assertEqual(self.M.press("1" * 20, "5"), "1" * 20)
+        self.assertEqual(self.M.press("1" * 19, "5"), "1" * 19 + "5")
+
+    def test_press_does_not_filter_text(self):
+        self.assertEqual(self.M.press("ab", "*"), "ab*")
+
+    def test_backspace(self):
+        self.assertEqual(self.M.backspace("123"), "12")
+        self.assertEqual(self.M.backspace("1"), "")
+        self.assertEqual(self.M.backspace(""), "")  # vazio não falha
+
+
+class TabsTest(unittest.TestCase):
+    def test_tabs_order_and_labels(self):
+        self.assertEqual(vm.TABS, (("dial", "Discador"), ("history", "Histórico"), ("contacts", "Contatos")))
+
+    def test_tab_for_index(self):
+        self.assertEqual([vm.tab_for_index(i) for i in range(3)], ["dial", "history", "contacts"])
+
+    def test_tab_for_index_out_of_range(self):
+        self.assertIsNone(vm.tab_for_index(-1))
+        self.assertIsNone(vm.tab_for_index(3))
+        self.assertIsNone(vm.tab_for_index(99))
+
+
 class AccountsViewModelTest(unittest.TestCase):
     def setUp(self):
         self.a = Account(id="acc-a", username="1001", domain="pbx.x", label="Casa")

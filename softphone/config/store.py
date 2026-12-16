@@ -19,6 +19,7 @@ from softphone.config.models import (
     CONFIG_VERSION,
     Account,
     AppSettings,
+    VALID_FONTS,
     AudioSettings,
     new_account_id,
     validate_account,
@@ -71,6 +72,8 @@ def settings_to_dict(s: AppSettings) -> dict[str, Any]:
         "sip_trace": s.sip_trace,
         "single_registration": s.single_registration,
         "theme": s.theme,
+        "ui_font": s.ui_font,
+        "digit_font": s.digit_font,
     }
 
 
@@ -147,6 +150,8 @@ def settings_from_dict(data: Any) -> AppSettings:
         if "single_registration" in data
         else defaults.single_registration,
         theme=data["theme"] if data.get("theme") in ("system", "light", "dark") else defaults.theme,
+        ui_font=data["ui_font"] if data.get("ui_font") in VALID_FONTS else defaults.ui_font,
+        digit_font=data["digit_font"] if data.get("digit_font") in VALID_FONTS else defaults.digit_font,
     )
 
 

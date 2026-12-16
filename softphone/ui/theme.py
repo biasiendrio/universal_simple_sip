@@ -5,6 +5,10 @@
   > nome do ``gtk-theme`` > ``~/.config/gtk-3.0/settings.ini`` > ``kdeglobals`` > claro.
 * ``apply(root)`` usa ``clam`` como base, cria fontes nomeadas a partir da fonte do sistema e registra
   todos os estilos (``Success.TButton``, ``Danger.TButton``, ``Key.TButton``, cartões de chamada, etc.).
+  É idempotente: pode ser chamada várias vezes no mesmo ``Tk`` (as fontes nomeadas são reconfiguradas no lugar).
+* ``reapply(root, scheme, ui_font, digit_font)`` troca tema e fontes ao vivo: reaplica os estilos, repinta os
+  widgets ``tk`` nativos (menus, texto, listas, popdown do combobox, toplevels) e dispara ``<<ThemeChanged>>``
+  em todos os widgets; quem guarda cor/fonte própria deve tratar esse evento.
 * ``px(n)`` escala medidas em pixels pelo DPI efetivo do Tk (sem alterar ``tk scaling``: fontes em pontos
   já acompanham o DPI do sistema).
 * Todos os demais módulos de ``ui/`` pegam cores/fontes daqui; nenhum define cor própria.
@@ -24,6 +28,8 @@ from pathlib import Path
 from tkinter import font as tkfont
 from tkinter import ttk
 from typing import Callable, Mapping
+
+from softphone.config.models import FONT_FAMILIES
 
 log = logging.getLogger(__name__)
 
@@ -57,6 +63,11 @@ def mix(a: str, b: str, t: float) -> str:
     return _hex(tuple(x * (1 - t) + y * t for x, y in zip(ra, rb)))  # type: ignore[arg-type]
 
 
+def shade(color: str, t: float) -> str:
+    """Clareia (tema escuro) ou escurece (tema claro) ``color`` em ``t`` (0 a 1): hover e pressed."""
+    return mix(color, "#ffffff" if _current.p.dark else "#000000", t)
+
+
 def _luminance(color: str) -> float:
     def chan(v: int) -> float:
         s = v / 255
@@ -78,24 +89,40 @@ def on_color(bg: str) -> str:
 
 @dataclass(frozen=True)
 class Palette:
+    """Cores de um tema. Valores de ``informacoes/Universal Simple SIP - especificacoes de layout.txt``."""
+
     bg: str  # fundo da janela
-    surface: str  # campos, cartões, listas
-    surface_alt: str  # barra de status, cabeçalhos
+    surface: str  # teclas, cartões, listas, seletores
+    surface_alt: str  # barra de menu, rodapé, cabeçalhos
     button: str  # botão neutro
     border: str
     fg: str
     muted: str
-    accent: str
+    accent: str  # PREENCHIMENTO (botão Ligar, logo); o texto por cima é ``on_accent``
+    on_accent: str
+    accent_line: str  # foco, seleção de texto e ícones sobre ``bg``/``surface`` (>= 4,5:1)
+    accent_line_soft: str  # bordas e ícones (>= 3:1)
+    accent_text: str  # texto da aba ativa
+    info: str  # azul: só "Em espera"
     success: str
     danger: str
     warning: str
     danger_text: str  # vermelho legível sobre ``bg`` (erros, perdidas)
-    accent_text: str  # azul legível sobre ``bg`` (aba selecionada)
+    field_bg: str  # campo do número
+    tab_track: str  # trilho das abas em pílula
+    tab_active: str  # aba ativa
+    key_bg: str
+    key_hover: str
+    key_pressed: str
+    key_border: str
+    divider: str
+    digit_fg: str  # dígitos e número digitado
     # pontos de registro: cinza, amarelo, verde, vermelho
     dot_gray: str
     dot_yellow: str
     dot_green: str
     dot_red: str
+    dark: bool = False
 
     @property
     def disabled_bg(self) -> str:
@@ -107,24 +134,26 @@ class Palette:
 
     @property
     def select_bg(self) -> str:
-        return mix(self.surface, self.accent, 0.40 if self is DARK_PALETTE else 0.22)
-
-    @property
-    def on_accent(self) -> str:
-        return on_color(self.accent)
+        return mix(self.surface, self.accent, 0.30 if self.dark else 0.22)
 
 
 LIGHT_PALETTE = Palette(
-    bg="#f6f6f7", surface="#ffffff", surface_alt="#ececee", button="#e6e6e9", border="#cfcfd4",
-    fg="#1f2023", muted="#5d5f66", accent="#1c71d8", success="#1d7f45", danger="#c01c28",
-    warning="#f2b01e", danger_text="#c01c28", accent_text="#1c71d8",
-    dot_gray="#8d8f94", dot_yellow="#e5a50a", dot_green="#26a269", dot_red="#e01b24",
+    bg="#f6f9f4", surface="#ffffff", surface_alt="#eef3ea", button="#e6ede2", border="#d3decd",
+    fg="#13201a", muted="#5a6e55", accent="#8ae234", on_accent="#0b140d",
+    accent_line="#337a0c", accent_line_soft="#3f8f12", accent_text="#337a0c", info="#1c71d8",
+    success="#1d7f45", danger="#c01c28", warning="#f2b01e", danger_text="#c01c28",
+    field_bg="#ffffff", tab_track="#eaf0e6", tab_active="#ffffff", key_bg="#ffffff",
+    key_hover="#f0f5ec", key_pressed="#e3eddc", key_border="#e1e9dc", divider="#e3eadf", digit_fg="#0b140d",
+    dot_gray="#8a9b86", dot_yellow="#e5a50a", dot_green="#4e9f12", dot_red="#e01b24", dark=False,
 )
 DARK_PALETTE = Palette(
-    bg="#242424", surface="#303030", surface_alt="#2b2b2b", button="#434343", border="#4d4d4d",
-    fg="#f0f0f0", muted="#a9a9af", accent="#2d74d6", success="#238b50", danger="#c4343f",
-    warning="#e5a50a", danger_text="#ff8a80", accent_text="#78aeed",
-    dot_gray="#8d8f94", dot_yellow="#f5c211", dot_green="#57e389", dot_red="#ff7b63",
+    bg="#0f1512", surface="#161f19", surface_alt="#0b100d", button="#1e2b22", border="#243328",
+    fg="#e8f2e4", muted="#8fa68a", accent="#8ae234", on_accent="#0b140d",
+    accent_line="#8ae234", accent_line_soft="#8ae234", accent_text="#b8f26e", info="#78aeed",
+    success="#208649", danger="#c4343f", warning="#e5a50a", danger_text="#ff8a80",
+    field_bg="#0b100d", tab_track="#131b16", tab_active="#22301f", key_bg="#161f19",
+    key_hover="#1e2b22", key_pressed="#26382b", key_border="#1f2c23", divider="#1c2820", digit_fg="#f2faee",
+    dot_gray="#6b7f67", dot_yellow="#f5c211", dot_green="#8ae234", dot_red="#ff7b63", dark=True,
 )
 
 
@@ -133,7 +162,18 @@ def palette_for(scheme: str) -> Palette:
 
 
 # ---------------------------------------------------------------- detecção do sistema
+_GS_CACHE: dict[tuple[str, str], str | None] = {}
+
+
 def _gsettings(key: str, schema: str = "org.gnome.desktop.interface") -> str | None:
+    """Consulta ``gsettings`` (cada chave só 1x até ``_GS_CACHE.clear()``, que o ``reapply`` faz ao salvar)."""
+    ck = (schema, key)
+    if ck not in _GS_CACHE:
+        _GS_CACHE[ck] = _gsettings_run(key, schema)
+    return _GS_CACHE[ck]
+
+
+def _gsettings_run(key: str, schema: str) -> str | None:
     try:
         out = subprocess.run(
             ["gsettings", "get", schema, key], capture_output=True, text=True, timeout=1.5, check=False
@@ -210,9 +250,17 @@ def detect_scheme(
 
 
 _STYLE_WORDS = {"regular", "bold", "italic", "oblique", "light", "semi-light", "semilight", "medium", "semi-bold", "semibold", "book", "thin"}
-# Fonte preferida da interface (pedido do usuário). ``SOFTPHONE_FONT`` troca a família; vazio desliga a preferência.
-PREFERRED_FAMILY = "Ubuntu Mono"
-_FALLBACK_FAMILIES = ("Inter", "Cantarell", "Noto Sans", "Ubuntu", "Open Sans", "DejaVu Sans", "Liberation Sans", "Segoe UI", "Helvetica Neue")
+# ``SOFTPHONE_FONT`` força a família da interface. Senão vale a escolha das Configurações (``ui_font``: Inter, JetBrains
+# Mono e Ubuntu Mono vêm embutidas); em "Sistema": fonte do sistema (GNOME) ou a primeira disponível desta lista.
+PREFERRED_FAMILY = ""
+_FALLBACK_FAMILIES = (
+    "Segoe UI", "SF Pro Text", "Helvetica Neue", "Ubuntu", "Cantarell", "Noto Sans", "DejaVu Sans",
+    "Liberation Sans", "Open Sans", "Arial",
+)
+# Número digitado e dígitos do teclado.
+_DIGIT_FAMILIES = (
+    "Consolas", "Menlo", "DejaVu Sans Mono", "Liberation Mono", "Noto Sans Mono",
+)
 
 
 def _macos_scheme(run: Callable[..., "subprocess.CompletedProcess[str]"] | None = None) -> str:
@@ -259,13 +307,37 @@ def _load_fonts_macos() -> None:
             ct.CTFontManagerRegisterFontsForURL(url, kscope_process, None)
 
 
+def _load_fonts_linux() -> None:
+    """Linux: registra as fontes embutidas só para este processo (``FcConfigAppFontAddFile``; nada é instalado)."""
+    import ctypes
+    import ctypes.util
+
+    name = ctypes.util.find_library("fontconfig")
+    if not name:
+        return
+    lib = ctypes.CDLL(name)
+    lib.FcConfigAppFontAddFile.restype = ctypes.c_int
+    lib.FcConfigAppFontAddFile.argtypes = [ctypes.c_void_p, ctypes.c_char_p]
+    for f in sorted((ASSETS_DIR / "fonts").glob("*.ttf")):
+        lib.FcConfigAppFontAddFile(None, os.fsencode(str(f)))
+
+
+_BUNDLED_LOADED = False  # as fontes embutidas são registradas 1x por processo (``_setup_fonts``)
+
+
 def load_bundled_fonts() -> None:
-    """Windows e macOS: registra, só para este processo, as fontes Ubuntu Mono embutidas (ui/assets/fonts)."""
+    """Registra, só para este processo, as fontes embutidas (ui/assets/fonts): Inter, JetBrains Mono e Ubuntu Mono."""
     if sys.platform == "darwin":
         try:
             _load_fonts_macos()
         except Exception:
             log.debug("Falha ao carregar fontes embutidas (macOS)", exc_info=True)
+        return
+    if sys.platform.startswith("linux"):
+        try:
+            _load_fonts_linux()
+        except Exception:  # sem fontconfig/ctypes: cai no fallback
+            log.debug("Falha ao carregar fontes embutidas (Linux)", exc_info=True)
         return
     if sys.platform != "win32":
         return
@@ -300,12 +372,25 @@ class Theme:
         self.p = palette_for(scheme)
         self.scale = 1.0
         self.fonts_ready = False
+        self.ui_font = "system"
+        self.digit_font = "system"
+
+    @property
+    def key(self) -> tuple[str, str, str]:
+        """(esquema efetivo, ui_font, digit_font): se não mudou, trocar o tema não tem o que fazer."""
+        return (self.scheme, self.ui_font, self.digit_font)
 
     def px(self, n: float) -> int:
         return max(1, round(n * self.scale))
 
 
 _current = Theme()
+_GENERATION = 0  # sobe a cada ``apply``: widgets guardam só este número para saber se o desenho ficou velho
+
+
+def generation() -> int:
+    """Versão do tema/fonte/DPI aplicados (muda a cada ``apply``)."""
+    return _GENERATION
 
 
 def current() -> Theme:
@@ -339,6 +424,21 @@ _FONT_REFS: dict[str, tkfont.Font] = {}
 
 
 def _named_font(root: tk.Misc, name: str, **opts: object) -> tkfont.Font:
+    """Cria ou reconfigura a fonte nomeada ``name``. Idempotente: se já temos o ``Font`` deste ``root``, só ``configure``
+    (recriar o objeto deixaria o antigo ser coletado, e ele apagaria a fonte no Tcl)."""
+    old = _FONT_REFS.get(name)
+    if old is not None and getattr(old, "_tk", None) is root.tk:
+        try:
+            old.configure(**opts)
+            return old
+        except tk.TclError:
+            pass
+    if old is not None:
+        # Fonte Tcl apagada por fora (ou de outro root): o ``__del__`` do Font antigo apagaria a nova de mesmo nome.
+        try:
+            old.delete_font = False
+        except AttributeError:
+            pass
     try:
         f = tkfont.Font(root=root, name=name, exists=True)
         f.configure(**opts)
@@ -348,16 +448,36 @@ def _named_font(root: tk.Misc, name: str, **opts: object) -> tkfont.Font:
     return f
 
 
-def _setup_fonts(root: tk.Misc, theme: Theme) -> None:
-    load_bundled_fonts()
+_WARNED_FONTS: set[str] = set()
+
+
+def _chosen_family(choice: str, families: set[str]) -> str | None:
+    """Família embutida de ``ui_font``/``digit_font`` (``None`` em "system", valor inválido ou fonte ausente, com aviso único)."""
+    name = FONT_FAMILIES.get(choice)
+    if name is None:
+        return None
+    if name in families:
+        return name
+    if name not in _WARNED_FONTS:
+        _WARNED_FONTS.add(name)
+        log.warning("Fonte %r não encontrada; usando a fonte do sistema.", name)
+    return None
+
+
+def _setup_fonts(root: tk.Misc, theme: Theme, ui_font: str = "system", digit_font: str = "system") -> None:
+    global _BUNDLED_LOADED
+    if not _BUNDLED_LOADED:
+        _BUNDLED_LOADED = True
+        load_bundled_fonts()
     families = set(tkfont.families(root))
     spec = _gsettings("font-name") or ""
     family, size = _parse_font(spec, families)
     preferred = os.environ.get("SOFTPHONE_FONT", PREFERRED_FAMILY).strip()
+    chosen = _chosen_family(ui_font, families)
     if preferred and preferred in families:
         family = preferred
-        # Ubuntu Mono é estreita e baixa: um corpo maior mantém a leitura confortável.
-        size = max(size or 10.0, 12.0) if preferred == PREFERRED_FAMILY else size
+    elif chosen:
+        family = chosen
     elif family is None:
         if not any(f in families for f in _FALLBACK_FAMILIES):
             log.warning(
@@ -383,8 +503,13 @@ def _setup_fonts(root: tk.Misc, theme: Theme) -> None:
     mono, mono_size = _parse_font(mono_spec, families)
     if preferred and preferred in families and "mono" in preferred.lower():
         mono, mono_size = preferred, max(mono_size or 10.0, 12.0)  # mesma família monoespaçada da interface
+    chosen_digits = _chosen_family(digit_font, families)  # as três opções embutidas são monoespaçadas
+    if chosen_digits and not (preferred and preferred in families and "mono" in preferred.lower()):
+        mono, mono_size = chosen_digits, max(mono_size or 10.0, 12.0)
     if mono is None:
-        mono = next((f for f in ("DejaVu Sans Mono", "Liberation Mono", "Noto Sans Mono", "Consolas", "Menlo") if f in families), None)
+        mono = next((f for f in _DIGIT_FAMILIES if f in families), None)
+    digits = chosen_digits or next((f for f in _DIGIT_FAMILIES if f in families), mono or family)
+    digit_size = max(16, min(22, base + 8))  # ~24 px a 96 dpi
     if mono:
         _named_font(root, "TkFixedFont", family=mono, size=max(9, round(mono_size or base)))
     _named_font(root, _FONT_NAMES["base"], family=family, size=base)
@@ -393,8 +518,8 @@ def _setup_fonts(root: tk.Misc, theme: Theme) -> None:
     _named_font(root, _FONT_NAMES["small_bold"], family=family, size=max(8, base - 1), weight="bold")
     _named_font(root, _FONT_NAMES["title"], family=family, size=base + 3, weight="bold")
     _named_font(root, _FONT_NAMES["big"], family=family, size=base + 6, weight="bold")
-    _named_font(root, _FONT_NAMES["key"], family=family, size=base + 8)
-    _named_font(root, _FONT_NAMES["dial"], family=family, size=base + 8)
+    _named_font(root, _FONT_NAMES["key"], family=digits, size=digit_size)
+    _named_font(root, _FONT_NAMES["dial"], family=digits, size=digit_size)
     _named_font(root, _FONT_NAMES["mono"], family=mono or "TkFixedFont", size=max(9, round(mono_size or base) - 1))
     theme.fonts_ready = True
 
@@ -418,10 +543,15 @@ def set_window_icon(root: tk.Tk) -> list[tk.PhotoImage]:
     return images
 
 
-def apply(root: tk.Tk, scheme: str | None = None) -> Theme:
-    """Instala o tema (idempotente). Deve ser chamado logo após criar a ``Tk``."""
-    global _current
+def apply(root: tk.Tk, scheme: str | None = None, ui_font: str = "system", digit_font: str = "system") -> Theme:
+    """Instala o tema (idempotente). Deve ser chamado logo após criar a ``Tk``.
+
+    ``ui_font`` e ``digit_font``: valores de ``config.models.VALID_FONTS``; "system" (padrão desta função) mantém as fontes do sistema.
+    """
+    global _current, _GENERATION
+    _GENERATION += 1
     theme = Theme(scheme or detect_scheme())
+    theme.ui_font, theme.digit_font = ui_font, digit_font
     _current = theme
     p = theme.p
     try:  # medidas em pixels escalam com o DPI efetivo (96 dpi -> 1.0); limitado por segurança
@@ -429,7 +559,7 @@ def apply(root: tk.Tk, scheme: str | None = None) -> Theme:
         theme.scale = max(1.0, min(2.5, dpi / 96.0))
     except (tk.TclError, ValueError):
         theme.scale = 1.0
-    _setup_fonts(root, theme)
+    _setup_fonts(root, theme, ui_font, digit_font)
     f = _FONT_NAMES
     s = ttk.Style(root)
     if "clam" in s.theme_names():
@@ -455,7 +585,7 @@ def apply(root: tk.Tk, scheme: str | None = None) -> Theme:
 
     s.configure(
         ".", background=p.bg, foreground=p.fg, font=f["base"], bordercolor=p.border, darkcolor=p.border,
-        lightcolor=p.border, troughcolor=p.disabled_bg, focuscolor=p.accent, selectbackground=p.select_bg,
+        lightcolor=p.border, troughcolor=p.disabled_bg, focuscolor=p.accent_line, selectbackground=p.select_bg,
         selectforeground=p.fg, insertcolor=p.fg, fieldbackground=p.surface, relief="flat",
     )
     s.map(".", foreground=[("disabled", p.muted)])
@@ -486,7 +616,7 @@ def apply(root: tk.Tk, scheme: str | None = None) -> Theme:
             name,
             background=[("disabled", p.disabled_bg), ("pressed", pressed), ("active", hover)],
             foreground=[("disabled", p.muted)],
-            bordercolor=[("disabled", p.disabled_bg), ("focus", p.accent), ("!focus", border)],
+            bordercolor=[("disabled", p.disabled_bg), ("focus", p.accent_line), ("!focus", border)],
             lightcolor=[("disabled", p.disabled_bg), ("pressed", pressed), ("active", hover)],
             darkcolor=[("disabled", p.disabled_bg), ("pressed", pressed), ("active", hover)],
         )
@@ -499,12 +629,9 @@ def apply(root: tk.Tk, scheme: str | None = None) -> Theme:
     button("TButton", p.button, p.fg, mix(p.button, p.fg, 0.08), mix(p.button, p.fg, 0.16), p.border)
     for name, color in (("Accent", p.accent), ("Success", p.success), ("Danger", p.danger), ("Warning", p.warning)):
         h, pr = hover_of(color)
-        button(f"{name}.TButton", color, on_color(color), h, pr, font_=f["bold"])
+        button(f"{name}.TButton", color, p.on_accent if name == "Accent" else on_color(color), h, pr, font_=f["bold"])
     h, pr = hover_of(p.surface)
     button("DangerSoft.TButton", p.button, p.danger_text, mix(p.button, p.danger, 0.15), mix(p.button, p.danger, 0.28), p.border)
-    button("Key.TButton", p.surface, p.fg, mix(p.surface, p.fg, 0.07), mix(p.surface, p.fg, 0.15), p.border,
-           padding=(theme.px(6), theme.px(10)), font_=f["key"])
-    button("Big.TButton", p.success, on_color(p.success), *hover_of(p.success), padding=(theme.px(14), theme.px(12)), font_=f["title"])
 
     # ---- campos
     for name in ("TEntry", "TCombobox", "TSpinbox"):
@@ -515,13 +642,12 @@ def apply(root: tk.Tk, scheme: str | None = None) -> Theme:
         )
         s.map(
             name,
-            bordercolor=[("focus", p.accent), ("hover", mix(p.border, p.fg, 0.3))],
-            lightcolor=[("focus", p.accent)], darkcolor=[("focus", p.accent)],
+            bordercolor=[("focus", p.accent_line), ("hover", mix(p.border, p.fg, 0.3))],
+            lightcolor=[("focus", p.accent_line)], darkcolor=[("focus", p.accent_line)],
             fieldbackground=[("disabled", p.disabled_bg), ("readonly", p.surface)],
             foreground=[("disabled", p.muted)], arrowcolor=[("disabled", p.border), ("active", p.fg)],
             background=[("active", p.surface_alt), ("readonly", p.surface)],
         )
-    s.configure("Number.TEntry", padding=(theme.px(12), theme.px(10)))
 
     # ---- check/radio
     for name in ("TCheckbutton", "TRadiobutton"):
@@ -533,29 +659,18 @@ def apply(root: tk.Tk, scheme: str | None = None) -> Theme:
         s.map(
             name,
             indicatorbackground=[("selected", p.accent), ("pressed", p.surface_alt), ("disabled", p.disabled_bg)],
-            upperbordercolor=[("selected", p.accent), ("focus", p.accent)],
-            lowerbordercolor=[("selected", p.accent), ("focus", p.accent)],
+            upperbordercolor=[("selected", p.accent_line_soft), ("focus", p.accent_line)],
+            lowerbordercolor=[("selected", p.accent_line_soft), ("focus", p.accent_line)],
             background=[("active", p.bg)],
         )
 
-    # ---- abas
-    s.layout("TNotebook.Tab", [("Notebook.tab", {"sticky": "nswe", "children": [("Notebook.padding", {"side": "top", "sticky": "nswe", "children": [("Notebook.label", {"side": "top", "sticky": ""})]})]})])
-    s.configure("TNotebook", background=p.bg, borderwidth=0, tabmargins=(theme.px(16), theme.px(6), theme.px(16), 0), lightcolor=p.bg, darkcolor=p.bg, bordercolor=p.bg)
-    tab_bg = mix(p.bg, p.fg, 0.08)
+    # ---- abas: as abas nativas ficam escondidas; quem as mostra é o PillTabs (widgets.py)
+    s.layout("Hidden.TNotebook.Tab", [])
     s.configure(
-        "TNotebook.Tab", background=tab_bg, foreground=p.muted, padding=(theme.px(20), theme.px(10)),
-        borderwidth=0, bordercolor=tab_bg, lightcolor=tab_bg, darkcolor=tab_bg, focuscolor=p.bg,
-        font=f["base"],
+        "Hidden.TNotebook", background=p.bg, borderwidth=0, tabmargins=0, padding=0,
+        lightcolor=p.bg, darkcolor=p.bg, bordercolor=p.bg,
     )
-    s.map(
-        "TNotebook.Tab",
-        background=[("selected", p.bg), ("active", mix(tab_bg, p.fg, 0.06))],
-        foreground=[("selected", p.accent_text), ("active", p.fg)],
-        lightcolor=[("selected", p.bg), ("active", mix(tab_bg, p.fg, 0.06))],
-        bordercolor=[("selected", p.bg), ("active", mix(tab_bg, p.fg, 0.06))],
-        darkcolor=[("selected", p.bg), ("active", mix(tab_bg, p.fg, 0.06))],
-        font=[("selected", f["bold"])], expand=[("selected", (0, 0, 0, 0))],
-    )
+    s.configure("TNotebook", background=p.bg, borderwidth=0, lightcolor=p.bg, darkcolor=p.bg, bordercolor=p.bg)
 
     # ---- listas
     s.configure(
@@ -579,9 +694,9 @@ def apply(root: tk.Tk, scheme: str | None = None) -> Theme:
         "TScrollbar", background=mix(p.surface, p.fg, 0.22), troughcolor=p.surface, bordercolor=p.surface,
         lightcolor=mix(p.surface, p.fg, 0.22), darkcolor=mix(p.surface, p.fg, 0.22), arrowsize=theme.px(12), gripcount=0, relief="flat",
     )
-    s.map("TScrollbar", background=[("pressed", p.accent), ("active", mix(p.surface, p.fg, 0.4))],
-          lightcolor=[("pressed", p.accent), ("active", mix(p.surface, p.fg, 0.4))],
-          darkcolor=[("pressed", p.accent), ("active", mix(p.surface, p.fg, 0.4))])
+    s.map("TScrollbar", background=[("pressed", p.accent_line_soft), ("active", mix(p.surface, p.fg, 0.4))],
+          lightcolor=[("pressed", p.accent_line_soft), ("active", mix(p.surface, p.fg, 0.4))],
+          darkcolor=[("pressed", p.accent_line_soft), ("active", mix(p.surface, p.fg, 0.4))])
 
     # ---- barra de status e chips
     s.configure("MenuBar.TFrame", background=p.surface_alt)
@@ -616,8 +731,8 @@ def apply(root: tk.Tk, scheme: str | None = None) -> Theme:
 
     # ---- cartões de chamada
     tint = {"Row": p.surface, "Active": mix(p.surface, p.success, 0.14 if not dark else 0.22),
-            "Wait": mix(p.surface, p.warning, 0.22 if not dark else 0.24), "Held": mix(p.surface, p.accent, 0.10 if not dark else 0.2)}
-    stripe = {"Row": p.border, "Active": p.success, "Wait": p.warning, "Held": p.accent}
+            "Wait": mix(p.surface, p.warning, 0.22 if not dark else 0.24), "Held": mix(p.surface, p.info, 0.10 if not dark else 0.2)}
+    stripe = {"Row": p.border, "Active": p.success, "Wait": p.warning, "Held": p.info}
     for v, bg in tint.items():
         border = mix(bg, p.fg, 0.14)
         s.configure(f"{v}Card.TFrame", background=bg, relief="solid", borderwidth=1, bordercolor=border, lightcolor=border, darkcolor=border)
@@ -627,9 +742,87 @@ def apply(root: tk.Tk, scheme: str | None = None) -> Theme:
         s.configure(f"{v}Title.TLabel", background=bg, foreground=p.fg, font=f["title"])
         s.configure(f"{v}Timer.TLabel", background=bg, foreground=p.fg, font=f["title"])
         s.configure(f"{v}Muted.TLabel", background=bg, foreground=p.muted)
-    for name, color in (("Active", p.success), ("Wait", p.warning), ("Held", p.accent), ("Row", p.border)):
+    for name, color in (("Active", p.success), ("Wait", p.warning), ("Held", p.info), ("Row", p.border)):
         s.configure(f"{name}Badge.TLabel", background=color, foreground=on_color(color), font=f["small_bold"], padding=(theme.px(8), theme.px(2)))
     return theme
+
+
+def reapply(root: tk.Tk, scheme: str | None, ui_font: str = "system", digit_font: str = "system") -> bool:
+    """Troca tema e fontes ao vivo. ``scheme``: ``light``/``dark``; qualquer outro valor (``system``, ``None``) reavalia o
+    tema do sistema agora (``SOFTPHONE_THEME`` só vale nesse modo). Devolve ``False`` se nada mudou."""
+    _GS_CACHE.clear()  # "Sistema" é reavaliado a cada salvamento
+    effective = scheme if scheme in (LIGHT, DARK) else detect_scheme()
+    if _current.fonts_ready and _current.key == (effective, ui_font, digit_font):
+        return False
+    apply(root, effective, ui_font, digit_font)
+    _restyle_native(root)
+    for w in _walk(root):
+        try:
+            w.event_generate("<<ThemeChanged>>")
+        except tk.TclError:
+            pass
+    try:
+        root.update_idletasks()
+    except tk.TclError:
+        pass
+    return True
+
+
+def _walk(widget: tk.Misc):
+    yield widget
+    try:
+        children = widget.winfo_children()
+    except tk.TclError:
+        return
+    for child in children:
+        yield from _walk(child)
+
+
+def _restyle_native(root: tk.Misc) -> None:
+    """Repinta os widgets ``tk`` nativos já criados (eles só leem o banco de opções ao nascer)."""
+    p = palette()
+    for w in _walk(root):
+        try:
+            cls = w.winfo_class()
+            if cls in ("Tk", "Toplevel"):
+                w.configure(background=p.bg)
+            elif cls == "Menu":
+                w.configure(
+                    background=p.surface, foreground=p.fg, activebackground=p.accent, activeforeground=p.on_accent,
+                    disabledforeground=p.muted, font=font("base"),
+                )
+            elif cls == "Text":
+                style_text(w)  # type: ignore[arg-type]
+            elif cls == "Listbox":  # inclui o popdown do Combobox (``<cb>.popdown.f.l``), se já foi criado
+                w.configure(
+                    background=p.surface, foreground=p.fg, selectbackground=p.accent, selectforeground=p.on_accent,
+                    font=font("base"),
+                )
+            elif cls == "ComboboxPopdown":
+                w.configure(background=p.surface)
+            elif cls == "TCombobox":
+                _restyle_combo_popdown(root, str(w), p)
+            elif cls == "Treeview":
+                setup_tree(w)  # type: ignore[arg-type]
+        except tk.TclError:
+            log.debug("Não foi possível repintar %s", w, exc_info=True)
+
+
+def _restyle_combo_popdown(root: tk.Misc, cb: str, p: Palette) -> None:
+    """O popdown do Combobox é criado pelo Tcl e ``winfo_children()`` não o lista: repinta por caminho."""
+    call = root.tk.call
+    try:
+        if not call("winfo", "exists", f"{cb}.popdown"):
+            return
+        call(f"{cb}.popdown", "configure", "-background", p.surface)
+        lst = f"{cb}.popdown.f.l"
+        if call("winfo", "exists", lst):
+            call(
+                lst, "configure", "-background", p.surface, "-foreground", p.fg, "-selectbackground", p.accent,
+                "-selectforeground", p.on_accent, "-font", _FONT_NAMES["base"] if _current.fonts_ready else "TkDefaultFont",
+            )
+    except tk.TclError:
+        log.debug("Não foi possível repintar o popdown de %s", cb, exc_info=True)
 
 
 # ---------------------------------------------------------------- utilidades de widgets
@@ -654,8 +847,16 @@ def style_text(widget: tk.Text) -> None:
     widget.configure(
         background=p.surface, foreground=p.fg, insertbackground=p.fg, selectbackground=p.select_bg,
         selectforeground=p.fg, relief="flat", borderwidth=0, highlightthickness=1, highlightbackground=p.border,
-        highlightcolor=p.accent, padx=px(8), pady=px(6), font=font("mono"),
+        highlightcolor=p.accent_line, padx=px(8), pady=px(6), font=font("mono"),
     )
+
+
+def window_style(win: tk.Toplevel, master: tk.Misc, *, resizable: bool = True) -> None:
+    """Janela secundária não modal. No Windows um ``transient`` perde os botões minimizar/maximizar, então lá ela
+    fica como janela comum; nos demais sistemas continua transient (sempre à frente da principal)."""
+    if sys.platform != "win32":
+        win.transient(master.winfo_toplevel())
+    win.resizable(resizable, resizable)
 
 
 def setup_dialog(win: tk.Toplevel, parent: tk.Misc | None = None) -> None:

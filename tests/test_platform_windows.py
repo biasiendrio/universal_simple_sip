@@ -76,5 +76,32 @@ class StdStreamsTest(unittest.TestCase):
             self.assertIs(sys.stderr, buf)
 
 
+class SecondaryWindowStyleTest(unittest.TestCase):
+    def _toplevel(self):
+        import tkinter as tk
+
+        try:
+            root = tk.Tk()
+        except tk.TclError:
+            self.skipTest("sem display")
+        self.addCleanup(root.destroy)
+        win = tk.Toplevel(root)
+        return root, win
+
+    def test_windows_nao_usa_transient_e_pode_redimensionar(self) -> None:
+        root, win = self._toplevel()
+        with mock.patch.object(sys, "platform", "win32"):
+            theme.window_style(win, root, resizable=True)
+        self.assertEqual(win.transient(), "")
+        self.assertEqual(win.resizable(), (True, True))
+
+    def test_linux_continua_transient(self) -> None:
+        root, win = self._toplevel()
+        with mock.patch.object(sys, "platform", "linux"):
+            theme.window_style(win, root, resizable=True)
+        self.assertNotEqual(win.transient(), "")
+        self.assertEqual(win.resizable(), (True, True))
+
+
 if __name__ == "__main__":
     unittest.main()

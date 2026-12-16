@@ -37,7 +37,8 @@ from softphone.ui.log_window import LogWindow
 from softphone.ui.menubar import MenuBar
 from softphone.ui.settings_dialog import SettingsDialog
 from softphone.ui.status_bar import StatusBar
-from softphone.ui.viewmodel import AccountsViewModel, CallsViewModel
+from softphone.ui.viewmodel import TABS, AccountsViewModel, CallsViewModel, tab_for_index
+from softphone.ui.widgets import PillTabs
 
 log = logging.getLogger(__name__)
 
@@ -96,20 +97,26 @@ class SoftphoneApp:
 
         root.title(APP_NAME + (" (demonstração)" if demo else ""))
         self._icons = theme.set_window_icon(root)
-        chosen = api.get_app_settings().theme  # "system" | "light" | "dark" (Configurações)
-        theme.apply(root, chosen if chosen in (theme.LIGHT, theme.DARK) else None)  # fontes e estilos (ver ui/theme.py)
+        app_settings = api.get_app_settings()
+        chosen = app_settings.theme  # "system" | "light" | "dark" (Configurações)
+        theme.apply(
+            root, chosen if chosen in (theme.LIGHT, theme.DARK) else None,
+            ui_font=app_settings.ui_font, digit_font=app_settings.digit_font,
+        )  # fontes e estilos (ver ui/theme.py)
         px = theme.px
-        root.minsize(px(640), px(620))
-        width, height = px(780), min(px(860), max(px(620), root.winfo_screenheight() - 100))
+        root.minsize(px(440), px(620))  # a janela é redimensionável pelo usuário
+        width, height = px(500), min(px(800), max(px(620), root.winfo_screenheight() - 100))
         root.geometry(f"{width}x{height}")
         self._build_menu()
 
-        self.calls_panel = CallsPanel(root, self.calls_vm, api)
-        self.calls_panel.pack(fill="x")
+        self.calls_panel = CallsPanel(root, self.calls_vm, api)  # só é empacotado durante chamadas
         self.status_bar = StatusBar(root, on_register=api.register)
         self.status_bar.pack(side="bottom", fill="x")
         ttk.Separator(root).pack(side="bottom", fill="x")
-        self.notebook = ttk.Notebook(root)
+        self.tabs = PillTabs(root, on_select=self._on_pill_select)
+        self.tabs.set_tabs([label for _key, label in TABS])
+        self.tabs.pack(fill="x", padx=px(24), pady=(px(16), px(0)))
+        self.notebook = ttk.Notebook(root, style="Hidden.TNotebook")  # fonte de verdade da aba; as abas nativas ficam ocultas
         self.notebook.pack(fill="both", expand=True, padx=0, pady=(0, 0))
         self.dialpad = DialpadView(self.notebook, on_call=self.place_call, on_dtmf=self._dtmf)
         self.history_view = HistoryView(
@@ -124,6 +131,7 @@ class SoftphoneApp:
         self.notebook.add(self.history_view, text="Histórico")
         self.notebook.add(self.contacts_view, text="Contatos")
         self.notebook.enable_traversal()  # Ctrl+Tab / Ctrl+Shift+Tab trocam de aba
+        self.notebook.bind("<<NotebookTabChanged>>", self._on_notebook_tab, add="+")
 
         root.bind("<Escape>", self._escape)
         root.bind("<Control-l>", lambda _e: self._focus_number())
@@ -137,6 +145,7 @@ class SoftphoneApp:
         self.reload_accounts()
         self.calls_vm.load(api.list_calls())
         self.calls_panel.refresh()
+        self._sync_calls_panel()
         self.dialpad.focus_number()
         root.after_idle(self._fit_height)
         self._poll_job = root.after(POLL_MS, self._poll)
@@ -144,15 +153,43 @@ class SoftphoneApp:
     def _status_message(self, text: str) -> None:
         self.status_bar.show_message(text, 3.0)
 
+    def _sync_calls_panel(self) -> None:
+        """O painel de chamadas só ocupa espaço (acima das abas) enquanto há chamadas."""
+        shown = bool(self.calls_panel.winfo_manager())
+        if self.calls_vm.has_calls and not shown:
+            self.calls_panel.pack(fill="x", before=self.tabs)
+        elif not self.calls_vm.has_calls and shown:
+            self.calls_panel.pack_forget()
+
+    def _on_pill_select(self, index: int) -> None:
+        if tab_for_index(index) is not None:
+            self.notebook.select(index)
+
+    def _on_notebook_tab(self, _event: tk.Event) -> None:
+        try:
+            self.tabs.select(self.notebook.index("current"))
+        except tk.TclError:
+            pass
+
+    def apply_appearance(self) -> None:
+        """Aplica ao vivo o tema e as fontes salvos nas Configurações (sem reabrir)."""
+        s = self.api.get_app_settings()
+        chosen = s.theme if s.theme in (theme.LIGHT, theme.DARK) else None
+        if not theme.reapply(self.root, chosen, ui_font=s.ui_font, digit_font=s.digit_font):
+            return
+        self.dialpad.relayout()
+        self.root.after_idle(self._fit_height)
+
     def _fit_height(self) -> None:
-        """Cresce a janela (nunca encolhe) quando o conteúdo pede mais altura, p. ex. com fonte maior ou várias chamadas."""
+        """Cresce a janela (nunca encolhe) em altura e largura quando o conteúdo pede mais, p. ex. fonte maior ou várias chamadas."""
         try:
             self.root.update_idletasks()
-            need = self.root.winfo_reqheight()
-            if need > self.root.winfo_height():
+            width, height = self.root.winfo_width(), self.root.winfo_height()
+            need_w, need_h = self.root.winfo_reqwidth(), self.root.winfo_reqheight()
+            if need_w > width or need_h > height:
                 cap = max(self.root.winfo_screenheight() - 80, 400)
-                width = max(self.root.winfo_width(), self.root.winfo_reqwidth())
-                self.root.geometry(f"{width}x{min(need, cap)}")
+                cap_w = max(self.root.winfo_screenwidth() - 40, 400)
+                self.root.geometry(f"{min(max(width, need_w), cap_w)}x{min(max(height, need_h), cap)}")
         except tk.TclError:
             pass
 
@@ -224,7 +261,7 @@ class SoftphoneApp:
         self._accounts_dialog = AccountsDialog(self.root, self.api, self.accounts_vm)
 
     def open_settings(self) -> None:
-        SettingsDialog(self.root, self.api)
+        SettingsDialog(self.root, self.api, on_appearance_changed=self.apply_appearance)
 
     def open_log(self) -> None:
         if self._log_window is not None and self._log_window.winfo_exists():
@@ -264,6 +301,7 @@ class SoftphoneApp:
         if isinstance(event, (IncomingCall, CallStateChanged)):
             self.calls_vm.apply(event)
             self.calls_panel.refresh()
+            self._sync_calls_panel()
             self._fit_height()
             if isinstance(event, IncomingCall):
                 self._notify_incoming(event)

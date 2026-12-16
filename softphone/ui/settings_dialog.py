@@ -3,25 +3,31 @@
 from __future__ import annotations
 
 import dataclasses
+import logging
 import threading
 import tkinter as tk
 from tkinter import messagebox, ttk
+from typing import Callable
 
 from softphone.config.models import MAX_MAX_CALLS, MIN_MAX_CALLS, AudioSettings
 from softphone.ui import theme
 
 THEMES = (("system", "Sistema"), ("light", "Claro"), ("dark", "Escuro"))
+FONTS = (("system", "Sistema"), ("inter", "Inter"), ("jetbrains_mono", "JetBrains Mono"), ("ubuntu_mono", "Ubuntu Mono"))
 BACKENDS = ("auto", "sounddevice", "subprocess", "null")
 DEFAULT_DEVICE = "(padrão do sistema)"
 
+log = logging.getLogger(__name__)
+
 
 class SettingsDialog(tk.Toplevel):
-    def __init__(self, master: tk.Misc, api) -> None:
+    def __init__(self, master: tk.Misc, api, on_appearance_changed: Callable[[], None] | None = None) -> None:
+        """``on_appearance_changed()`` roda depois de salvar e fechar: o app reaplica tema e fontes ao vivo."""
         super().__init__(master)
         self._api = api
+        self._on_appearance_changed = on_appearance_changed
         self.title("Configurações")
-        self.transient(master.winfo_toplevel())
-        self.resizable(False, False)
+        theme.window_style(self, master, resizable=True)
         app = api.get_app_settings()
         audio = app.audio
         self._in_ids: list[str | None] = [None]
@@ -43,8 +49,9 @@ class SettingsDialog(tk.Toplevel):
         self.sip_trace = tk.BooleanVar(value=app.sip_trace)
         self.single_registration = tk.BooleanVar(value=app.single_registration)
         self._saved_audio = audio
-        self._saved_theme = app.theme
         self.theme_name = tk.StringVar(value=dict(THEMES).get(app.theme, "Sistema"))
+        self.ui_font_name = tk.StringVar(value=dict(FONTS).get(app.ui_font, "Sistema"))
+        self.digit_font_name = tk.StringVar(value=dict(FONTS).get(app.digit_font, "Sistema"))
 
         label_pad = {"sticky": "w", "pady": px(5), "padx": (0, px(16))}
         ttk.Label(body, text="ÁUDIO", style="Section.TLabel").grid(row=0, column=0, columnspan=2, sticky="w", pady=(0, px(2)))
@@ -75,17 +82,21 @@ class SettingsDialog(tk.Toplevel):
         ttk.Label(body, text="APARÊNCIA", style="Section.TLabel").grid(row=15, column=0, columnspan=2, sticky="w", pady=(0, px(2)))
         ttk.Label(body, text="Tema").grid(row=16, column=0, **label_pad)
         ttk.Combobox(body, textvariable=self.theme_name, values=[n for _, n in THEMES], state="readonly", width=18).grid(row=16, column=1, sticky="w", pady=px(5))
-        ttk.Label(body, text="Aplicado ao reabrir o aplicativo.", style="Small.TLabel").grid(row=17, column=1, sticky="w")
+        ttk.Label(body, text="Fonte da interface").grid(row=17, column=0, **label_pad)
+        ttk.Combobox(body, textvariable=self.ui_font_name, values=[n for _, n in FONTS], state="readonly", width=18).grid(row=17, column=1, sticky="w", pady=px(5))
+        ttk.Label(body, text="Fonte do número e dos dígitos").grid(row=18, column=0, **label_pad)
+        ttk.Combobox(body, textvariable=self.digit_font_name, values=[n for _, n in FONTS], state="readonly", width=18).grid(row=18, column=1, sticky="w", pady=px(5))
 
         self.error = ttk.Label(body, text="", style="Error.TLabel", wraplength=px(440), justify="left")
-        self.error.grid(row=18, column=0, columnspan=2, sticky="w", pady=(px(4), 0))
+        self.error.grid(row=19, column=0, columnspan=2, sticky="w", pady=(px(4), 0))
         buttons = ttk.Frame(body)
-        buttons.grid(row=19, column=0, columnspan=2, sticky="e", pady=(px(16), 0))
+        buttons.grid(row=20, column=0, columnspan=2, sticky="e", pady=(px(16), 0))
         ttk.Button(buttons, text="Cancelar", command=self.destroy).pack(side="left", padx=(0, px(8)))
         ttk.Button(buttons, text="Salvar", style="Accent.TButton", command=self._save).pack(side="left")
         self.bind("<Escape>", lambda _e: self.destroy())
         self.bind("<Return>", lambda _e: self._save())
         theme.setup_dialog(self, master)
+        self.minsize(self.winfo_reqwidth(), self.winfo_reqheight())  # pode crescer, não encolher além do conteúdo
         self._load_devices_async()
 
     # A listagem de dispositivos pode consultar o PortAudio: fora da thread Tk.
@@ -115,6 +126,10 @@ class SettingsDialog(tk.Toplevel):
         if self._devices_error:
             self.error.configure(text=f"Não foi possível listar os dispositivos: {self._devices_error}")
 
+    @staticmethod
+    def _font_key(label: str) -> str:
+        return next((k for k, n in FONTS if n == label), "system")
+
     def _save(self) -> None:
         try:
             max_calls = int(self.max_calls.get())
@@ -139,6 +154,8 @@ class SettingsDialog(tk.Toplevel):
                     reject_code=int(self.reject_code.get()), sip_trace=bool(self.sip_trace.get()),
                     single_registration=bool(self.single_registration.get()),
                     theme=next((k for k, n in THEMES if n == self.theme_name.get()), "system"),
+                    ui_font=self._font_key(self.ui_font_name.get()),
+                    digit_font=self._font_key(self.digit_font_name.get()),
                 )
             )
             self._api.set_sip_trace(bool(self.sip_trace.get()))
@@ -148,8 +165,9 @@ class SettingsDialog(tk.Toplevel):
         except Exception as exc:
             messagebox.showerror("Configurações", f"Não foi possível salvar: {exc}", parent=self)
             return
-        new_theme = next((k for k, n in THEMES if n == self.theme_name.get()), "system")
-        parent = self.master
         self.destroy()
-        if new_theme != self._saved_theme:
-            messagebox.showinfo("Configurações", "O novo tema será aplicado ao reabrir o aplicativo.", parent=parent)
+        if self._on_appearance_changed is not None:
+            try:
+                self._on_appearance_changed()
+            except Exception:  # a janela principal nunca fica sem resposta por causa disso
+                log.exception("Falha ao aplicar tema e fontes")

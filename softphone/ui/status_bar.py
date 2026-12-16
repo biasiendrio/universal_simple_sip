@@ -39,6 +39,23 @@ class _Chip(ttk.Frame):
         tooltip.attach(self, lambda: self._row.chip_hint if self._row else "")
         self.bind("<FocusIn>", lambda _e: self._hover(True))
         self.bind("<FocusOut>", lambda _e: self._hover(False))
+        self.bind("<<ThemeChanged>>", self.restyle, add="+")
+        self._theme_gen = theme.generation()
+        self.bind("<Map>", self._on_map, add="+")  # <<ThemeChanged>> é descartado se a janela estava oculta
+
+    def restyle(self, _event: tk.Event | None = None) -> None:
+        """Tema trocado ao vivo: refaz o fundo do ponto e redesenha o indicador com a paleta nova."""
+        self._theme_gen = theme.generation()
+        try:
+            self._hover(False)
+            if self._row is not None:
+                self._draw(self._row.color_key)
+        except tk.TclError:
+            pass
+
+    def _on_map(self, _event: tk.Event) -> None:
+        if self._theme_gen != theme.generation():
+            self.restyle()
 
     def _hover(self, on: bool) -> None:
         p = theme.palette()

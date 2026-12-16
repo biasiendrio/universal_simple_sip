@@ -142,16 +142,14 @@ class CallsPanel(ttk.Frame):
     """Painel de chamadas. ``api`` é a ``SoftphoneAPI`` (só enfileira comandos)."""
 
     def __init__(self, master: tk.Misc, vm: CallsViewModel, api) -> None:
-        super().__init__(master, padding=(theme.px(16), theme.px(14), theme.px(16), theme.px(6)))
+        super().__init__(master, padding=(theme.px(24), theme.px(14), theme.px(24), theme.px(0)))
         self._vm, self._api = vm, api
         self._rows: dict[str, CallRow] = {}
         self._banner_box = ttk.Frame(self, style="Banner.TFrame", padding=(theme.px(12), theme.px(9)))
         ttk.Label(self._banner_box, text="!", style="BannerIcon.TLabel").pack(side="left", padx=(0, theme.px(10)))
         self._banner = ttk.Label(self._banner_box, text="", style="Banner.TLabel", anchor="w")
         self._banner.pack(side="left", fill="x", expand=True)
-        self._empty = ttk.Label(self, text="Sem chamadas no momento", style="Muted.TLabel", padding=(theme.px(2), theme.px(2)))
         self._list = ttk.Frame(self)
-        self._empty.pack(fill="x")
         self._timer_job: str | None = None
         self._actions: dict[str, Callable[[CallItem], None]] = {
             viewmodel.ANSWER: lambda i: api.answer(i.call_id),
@@ -195,13 +193,10 @@ class CallsPanel(ttk.Frame):
             self._rows[item.call_id].pack(fill="x", pady=theme.px(4))
         self._banner_box.pack_forget()
         self._list.pack_forget()
-        self._empty.pack_forget()
         if banner:
             self._banner_box.pack(fill="x", pady=(0, theme.px(8)))
         if rows:
             self._list.pack(fill="x")
-        else:
-            self._empty.pack(fill="x")
 
     def rows(self) -> dict[str, CallRow]:
         return self._rows

@@ -182,6 +182,7 @@ class KeyringInjectionTest(BuildServiceBase):
         svc.start()
         aid = svc.set_account(make_account("1001", "pbx.test", server="127.0.0.1", port=free_udp_port(), password="segredo", enabled=False))
         wait_until(lambda: kr.store.get((KEYRING_SERVICE, password_key(aid))) == "segredo")
+        wait_until(lambda: (self.home / "config.json").exists())  # o keyring é gravado antes do _persist
         self.assertFalse((self.home / "secrets.json").exists() and "segredo" in (self.home / "secrets.json").read_text())
         self.assertNotIn("segredo", (self.home / "config.json").read_text())
         self.assertEqual({svc_ for (svc_, _k) in kr.store}, {"softphone-py"})

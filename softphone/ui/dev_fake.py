@@ -710,6 +710,8 @@ class FakeSoftphoneService:
             self._settings.reject_code = s.reject_code
             self._settings.single_registration = s.single_registration
             self._settings.theme = s.theme
+            self._settings.ui_font = s.ui_font
+            self._settings.digit_font = s.digit_font
             self._settings.audio = dataclasses.replace(s.audio)
             self._trace_on = bool(s.sip_trace)
             self._settings.sip_trace = self._trace_on

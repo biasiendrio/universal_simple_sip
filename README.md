@@ -97,4 +97,4 @@ Suporta UDP, autenticação digest MD5 e G.711. **Fora do escopo:** IPv6, TCP, T
 
 ## Licença
 
-[GPL-3.0](LICENSE). As fontes Ubuntu Mono embutidas seguem a [Ubuntu Font Licence 1.0](softphone/ui/assets/fonts/UFL.txt).
+[GPL-3.0](LICENSE). As fontes embutidas mantêm as próprias licenças: Ubuntu Mono, [Ubuntu Font Licence 1.0](softphone/ui/assets/fonts/UFL.txt); Inter, [SIL OFL 1.1](softphone/ui/assets/fonts/OFL-Inter.txt); JetBrains Mono, [SIL OFL 1.1](softphone/ui/assets/fonts/OFL-JetBrainsMono.txt).
