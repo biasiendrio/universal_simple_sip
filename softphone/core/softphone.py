@@ -8,6 +8,7 @@ de forma síncrona (``AccountError``) e aplicam a persistência e a rede no reat
 from __future__ import annotations
 
 import copy
+import dataclasses
 import logging
 import queue
 import threading
@@ -37,6 +38,8 @@ from softphone.core.call_manager import CallManager
 from softphone.core.call_session import CallEnv
 from softphone.core.events import (
     AccountsChanged,
+    AudioLevels,
+    AudioLevelsChanged,
     CallStateChanged,
     ContactsChanged,
     LogLine,
@@ -96,6 +99,12 @@ class SoftphoneService:
             if pw is not None:
                 self._passwords[a.id] = pw
         self._injected_backend = audio_backend
+        # níveis globais: imutável, trocado por atribuição (a thread de mídia lê sem lock); mudos sempre zerados
+        self._settings.audio.output_muted = False
+        self._settings.audio.input_muted = False
+        self._volume_dirty = False  # volume mudou com commit=False e ainda não foi gravado
+        self._levels = AudioLevels(output_volume=self._settings.audio.output_volume,
+                                   input_volume=self._settings.audio.input_volume)
         self._conn = dbmod.open_database(db_path(self.settings_dir))
         try:
             self._init_runtime(audio_backend, backend_factory, rtp_port_range, media_factory, user_agent)
@@ -134,7 +143,7 @@ class SoftphoneService:
             env_kwargs["media_factory"] = media_factory
         self.env = CallEnv(scheduler=self.scheduler, timers=self.timers, tracer=self.tracer, allocator=self.allocator,
                            get_backend=lambda: self._backend, get_audio_settings=lambda: self._settings.audio,
-                           get_app_settings=lambda: self._settings, emit=self._emit, user_agent=user_agent, **env_kwargs)
+                           get_app_settings=lambda: self._settings, get_levels=lambda: self._levels, emit=self._emit, user_agent=user_agent, **env_kwargs)
         self.manager = CallManager(self.env, get_runtimes=self._runtimes_in_order,
                                    get_default_id=lambda: self._settings.default_account_id, history=self.history)
         self._runtimes: dict[str, AccountRuntime] = {}
@@ -525,12 +534,16 @@ class SoftphoneService:
             return copy.copy(self._settings.audio)
 
     def set_audio_settings(self, s: AudioSettings) -> None:
-        errors = validate_app_settings(AppSettings(audio=s))
-        if errors:
-            raise AccountError(" ".join(errors))
         with self._lock:
+            lv = self._levels
+            new_audio = copy.copy(s)  # os níveis do objeto recebido são ignorados: valem os atuais
+            new_audio.output_volume, new_audio.input_volume = lv.output_volume, lv.input_volume
+            new_audio.output_muted, new_audio.input_muted = lv.output_muted, lv.input_muted
+            errors = validate_app_settings(AppSettings(audio=new_audio))
+            if errors:
+                raise AccountError(" ".join(errors))
             changed = s.backend != self._settings.audio.backend and self._injected_backend is None
-            self._settings.audio = copy.copy(s)
+            self._settings.audio = new_audio
 
         def run() -> None:
             if changed and self._backend_factory is not None:
@@ -539,6 +552,47 @@ class SoftphoneService:
             self._persist()
 
         self._post(run)
+
+    def get_audio_levels(self) -> AudioLevels:
+        return self._levels
+
+    @staticmethod
+    def _check_direction(direction: str) -> None:
+        if direction not in ("output", "input"):
+            raise AccountError('A direção deve ser "output" ou "input".')
+
+    def set_volume(self, direction: str, percent: int, *, commit: bool = True) -> None:
+        self._check_direction(direction)
+        if not isinstance(percent, int) or isinstance(percent, bool) or not 0 <= percent <= 100:
+            raise AccountError("O volume deve ser um inteiro entre 0 e 100.")
+        key = f"{direction}_volume"
+        with self._lock:
+            old = self._levels
+            changed = getattr(old, key) != percent
+            if changed:
+                self._levels = dataclasses.replace(old, **{key: percent})
+                setattr(self._settings.audio, key, percent)
+            new = self._levels
+        if changed:
+            self._emit(AudioLevelsChanged(new))
+        if commit and (changed or self._volume_dirty):
+            self._volume_dirty = False
+            self._post(self._persist)
+        elif changed:
+            self._volume_dirty = True
+
+    def set_muted(self, direction: str, on: bool) -> None:
+        self._check_direction(direction)
+        if not isinstance(on, bool):
+            raise AccountError("O mudo deve ser verdadeiro ou falso.")
+        key = f"{direction}_muted"
+        with self._lock:
+            old = self._levels
+            if getattr(old, key) == on:
+                return
+            self._levels = dataclasses.replace(old, **{key: on})
+            new = self._levels
+        self._emit(AudioLevelsChanged(new))
 
     def list_audio_devices(self) -> tuple[list[AudioDevice], list[AudioDevice]]:
         b = self._backend

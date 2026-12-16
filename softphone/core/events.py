@@ -82,3 +82,18 @@ class AudioFailure:
 class LogLine:
     text: str
     account_id: str = ""
+
+
+@dataclass(frozen=True)
+class AudioLevels:
+    """Volume (0-100) e mudo globais de saída (som) e entrada (microfone)."""
+
+    output_volume: int = 100
+    input_volume: int = 100
+    output_muted: bool = False
+    input_muted: bool = False
+
+
+@dataclass(frozen=True)
+class AudioLevelsChanged:
+    levels: AudioLevels

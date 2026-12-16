@@ -34,6 +34,8 @@ from softphone.core.api import AccountError, AccountStatus
 from softphone.core.events import (
     AccountsChanged,
     AudioFailure,
+    AudioLevels,
+    AudioLevelsChanged,
     CallStateChanged,
     ContactsChanged,
     HistoryChanged,
@@ -139,6 +141,7 @@ class FakeSoftphoneService:
         self._passwords: dict[str, str] = {}
         self._trace_on = False
         self._trace: list[str] = []
+        self._levels = AudioLevels()
         self._settings = AppSettings(
             accounts=[
                 Account(
@@ -683,6 +686,36 @@ class FakeSoftphoneService:
     def set_audio_settings(self, s: AudioSettings) -> None:
         with self._lock:
             self._settings.audio = dataclasses.replace(s)
+
+    def get_audio_levels(self) -> AudioLevels:
+        with self._lock:
+            return self._levels
+
+    def set_volume(self, direction: str, percent: int, *, commit: bool = True) -> None:
+        if direction not in ("output", "input"):
+            raise AccountError('A direção deve ser "output" ou "input".')
+        if not isinstance(percent, int) or isinstance(percent, bool) or not 0 <= percent <= 100:
+            raise AccountError("O volume deve ser um inteiro entre 0 e 100.")
+        with self._lock:
+            key = f"{direction}_volume"
+            if getattr(self._levels, key) == percent:
+                return
+            self._levels = dataclasses.replace(self._levels, **{key: percent})
+            new = self._levels
+        self._emit(AudioLevelsChanged(new))
+
+    def set_muted(self, direction: str, on: bool) -> None:
+        if direction not in ("output", "input"):
+            raise AccountError('A direção deve ser "output" ou "input".')
+        if not isinstance(on, bool):
+            raise AccountError("O mudo deve ser verdadeiro ou falso.")
+        with self._lock:
+            key = f"{direction}_muted"
+            if getattr(self._levels, key) == on:
+                return
+            self._levels = dataclasses.replace(self._levels, **{key: on})
+            new = self._levels
+        self._emit(AudioLevelsChanged(new))
 
     def list_audio_devices(self) -> tuple[list[AudioDevice], list[AudioDevice]]:
         return (

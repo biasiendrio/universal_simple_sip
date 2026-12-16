@@ -23,6 +23,8 @@ from collections import deque
 from collections.abc import Callable
 
 from softphone.audio.base import FRAME_BYTES, FRAME_SAMPLES, SILENCE_FRAME, AudioBackend, AudioSession
+from softphone.audio.gain import apply_gain, gain_for_percent
+from softphone.core.events import AudioLevels
 from softphone.domain import g711
 from softphone.domain.rtp import RtpError, build_dtmf, build_rtp, digit_to_event, parse_dtmf, parse_rtp
 
@@ -57,7 +59,8 @@ class MediaStream:
     def __init__(self, sock: socket.socket, backend: AudioBackend | None, input_id: str | None = None,
                  output_id: str | None = None, *, on_failure: Callable[[str], None] | None = None,
                  on_dtmf: Callable[[str], None] | None = None, on_log: Callable[[str], None] | None = None,
-                 name: str = "", clock: Callable[[], float] = time.monotonic) -> None:
+                 name: str = "", clock: Callable[[], float] = time.monotonic,
+                 levels: Callable[[], AudioLevels] | None = None) -> None:
         self.sock = sock
         self.backend = backend
         self.input_id = input_id
@@ -67,6 +70,9 @@ class MediaStream:
         self._log = on_log or (lambda t: None)
         self.name = name or "call"
         self._clock = clock
+        self._levels_fn = levels
+        self._lv = AudioLevels()  # snapshot lido uma vez por _tick (só a thread de mídia escreve)
+        self._lv_failed = False  # registra a falha do getter de níveis só uma vez (o tick roda a cada 20 ms)
         self.local_port = sock.getsockname()[1]
         # negociado
         self.remote: tuple[str, int] | None = None
@@ -194,6 +200,7 @@ class MediaStream:
         self._close_session()
 
     def _tick(self) -> None:
+        self._refresh_levels()
         self._apply_mode()
         self._drain_rx()
         frame: bytes | None = None
@@ -212,6 +219,18 @@ class MediaStream:
             self._dtmf = None
             self._marker = True
         self._play()
+
+    def _refresh_levels(self) -> None:
+        fn = self._levels_fn
+        if fn is None:
+            return
+        try:
+            self._lv = fn()
+            self._lv_failed = False
+        except Exception:
+            if not self._lv_failed:
+                self._lv_failed = True
+                log.exception("falha ao ler níveis de áudio (mantendo os últimos níveis; não repete até voltar a funcionar)")
 
     # --- modo / sessão de áudio
     def _apply_mode(self) -> None:
@@ -264,10 +283,13 @@ class MediaStream:
             self._session = None
             self._on_failure(f"Falha na captura de áudio: {exc}")
             return SILENCE_FRAME
-        if self.muted:
+        lv = self._lv
+        if self.muted or lv.input_muted:
             return SILENCE_FRAME
         if len(frame) != FRAME_BYTES:
             frame = (bytes(frame) + SILENCE_FRAME)[:FRAME_BYTES]
+        if lv.input_volume < 100:
+            frame = apply_gain(frame, gain_for_percent(lv.input_volume))
         return frame
 
     # --- envio
@@ -398,6 +420,12 @@ class MediaStream:
         if tone is not None:
             tone = (tone + SILENCE_FRAME)[:FRAME_BYTES]
             frame = mix_pcm(frame, tone) if frame is not None else tone
+        if frame is not None:
+            lv = self._lv
+            if lv.output_muted:
+                frame = SILENCE_FRAME
+            elif lv.output_volume < 100:
+                frame = apply_gain(frame, gain_for_percent(lv.output_volume))
         if frame is not None and sess is not None:
             try:
                 sess.write_frame(frame)

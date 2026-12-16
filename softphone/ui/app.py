@@ -19,6 +19,7 @@ from softphone import APP_NAME
 from softphone.core.events import (
     AccountsChanged,
     AudioFailure,
+    AudioLevelsChanged,
     CallStateChanged,
     ContactsChanged,
     HistoryChanged,
@@ -118,7 +119,10 @@ class SoftphoneApp:
         self.tabs.pack(fill="x", padx=px(24), pady=(px(16), px(0)))
         self.notebook = ttk.Notebook(root, style="Hidden.TNotebook")  # fonte de verdade da aba; as abas nativas ficam ocultas
         self.notebook.pack(fill="both", expand=True, padx=0, pady=(0, 0))
-        self.dialpad = DialpadView(self.notebook, on_call=self.place_call, on_dtmf=self._dtmf)
+        self.dialpad = DialpadView(
+            self.notebook, on_call=self.place_call, on_dtmf=self._dtmf, on_volume=self._set_volume, on_mute=self._set_muted,
+            levels=api.get_audio_levels(), audio_available=self._audio_available(),
+        )
         self.history_view = HistoryView(
             self.notebook, api, on_call=self.place_call, on_add_contact=self._add_contact,
             get_accounts=lambda: self.accounts_vm.rows, on_status=self._status_message,
@@ -148,7 +152,32 @@ class SoftphoneApp:
         self._sync_calls_panel()
         self.dialpad.focus_number()
         root.after_idle(self._fit_height)
+        root.after_idle(self._update_minsize)
         self._poll_job = root.after(POLL_MS, self._poll)
+
+    def _audio_available(self) -> bool:
+        try:
+            return self.api.get_active_audio_backend() != "null"
+        except Exception:
+            return True
+
+    def _refresh_audio_available(self) -> None:
+        if not self._closing:
+            self.dialpad.set_audio_available(self._audio_available())
+
+    def _set_volume(self, direction: str, percent: int, commit: bool) -> None:
+        try:
+            self.api.set_volume(direction, percent, commit=commit)
+        except Exception as exc:  # AccountError: valor recusado; a UI volta ao que a API tem
+            self._status_message(str(exc))
+            self.dialpad.resync_levels(self.api.get_audio_levels())
+
+    def _set_muted(self, direction: str, on: bool) -> None:
+        try:
+            self.api.set_muted(direction, on)
+        except Exception as exc:
+            self._status_message(str(exc))
+            self.dialpad.resync_levels(self.api.get_audio_levels())
 
     def _status_message(self, text: str) -> None:
         self.status_bar.show_message(text, 3.0)
@@ -178,7 +207,19 @@ class SoftphoneApp:
         if not theme.reapply(self.root, chosen, ui_font=s.ui_font, digit_font=s.digit_font):
             return
         self.dialpad.relayout()
+        self.root.after_idle(self._update_minsize)
         self.root.after_idle(self._fit_height)
+
+    def _update_minsize(self) -> None:
+        """Altura mínima = a de 620 px de design ou o que o discador pede com as teclas no tamanho mínimo (volume e mudo
+        ocupam ~90 px a mais); nunca passa da tela."""
+        try:
+            self.root.update_idletasks()
+            need = self.root.winfo_reqheight() - self.dialpad.shrinkable_height()
+            cap = max(self.root.winfo_screenheight() - 80, theme.px(400))
+            self.root.minsize(theme.px(440), min(max(theme.px(620), need), cap))
+        except tk.TclError:
+            pass
 
     def _fit_height(self) -> None:
         """Cresce a janela (nunca encolhe) em altura e largura quando o conteúdo pede mais, p. ex. fonte maior ou várias chamadas."""
@@ -261,7 +302,8 @@ class SoftphoneApp:
         self._accounts_dialog = AccountsDialog(self.root, self.api, self.accounts_vm)
 
     def open_settings(self) -> None:
-        SettingsDialog(self.root, self.api, on_appearance_changed=self.apply_appearance)
+        dialog = SettingsDialog(self.root, self.api, on_appearance_changed=self.apply_appearance)
+        dialog.bind("<Destroy>", lambda e: self.root.after(300, self._refresh_audio_available) if e.widget is dialog else None, add="+")
 
     def open_log(self) -> None:
         if self._log_window is not None and self._log_window.winfo_exists():
@@ -302,6 +344,7 @@ class SoftphoneApp:
             self.calls_vm.apply(event)
             self.calls_panel.refresh()
             self._sync_calls_panel()
+            self._update_minsize()
             self._fit_height()
             if isinstance(event, IncomingCall):
                 self._notify_incoming(event)
@@ -321,6 +364,8 @@ class SoftphoneApp:
             self.history_view.refresh()
         elif isinstance(event, ContactsChanged):
             self.contacts_view.refresh()
+        elif isinstance(event, AudioLevelsChanged):
+            self.dialpad.set_levels(event.levels)
         elif isinstance(event, AudioFailure):
             self.status_bar.show_message(event.message)
         elif isinstance(event, LogLine):

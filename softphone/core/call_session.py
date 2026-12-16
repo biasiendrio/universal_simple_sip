@@ -21,7 +21,7 @@ from typing import Any
 
 from softphone.audio.base import AudioBackend
 from softphone.config.models import AppSettings, AudioSettings
-from softphone.core.events import AudioFailure, DtmfReceived
+from softphone.core.events import AudioFailure, AudioLevels, DtmfReceived
 from softphone.core.media import MODE_ATTACHED, MODE_DETACHED, MODE_RECVONLY, MediaStream
 from softphone.core.rtp_ports import PortExhausted, RtpPortAllocator
 from softphone.core.scheduler import Scheduler, SipTimers, Timer
@@ -66,6 +66,7 @@ class CallEnv:
     emit: Callable[[Any], None]
     user_agent: str = "SoftphonePy/0.2"
     media_factory: Callable[..., MediaStream] = MediaStream
+    get_levels: Callable[[], AudioLevels] = AudioLevels
 
 
 class CallSession:
@@ -204,7 +205,7 @@ class CallSession:
             self.sock, self.env.get_backend(), st.input_id, st.output_id,
             on_failure=self._failure,
             on_dtmf=lambda d: self.env.emit(DtmfReceived(call_id=self.call_id, digit=d, account_id=self.account_id)),
-            on_log=lambda t: self._ev(t), name=self.call_id[:8],
+            on_log=lambda t: self._ev(t), name=self.call_id[:8], levels=self.env.get_levels,
         )
         self.media.set_mute(self.muted)
         self._apply_neg_to_media()

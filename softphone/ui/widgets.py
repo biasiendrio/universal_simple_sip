@@ -1,4 +1,5 @@
-"""Widgets desenhados em ``Canvas`` para o discador: teclas, botão Ligar, abas em pílula e campo do número.
+"""Widgets desenhados em ``Canvas`` para o discador: teclas, botão Ligar, abas em pílula, campo do número e
+controles de volume (``VolumeSlider``) e mudo (``MuteToggle``).
 
 Regras de todos eles:
 
@@ -892,3 +893,220 @@ class NumberField(_CanvasBase):
             self.coords(self._entry_win, cx, cy)
         self.tag_raise(self._entry_win)
         self.tag_raise(self._bs_win)
+
+
+# ---------------------------------------------------------------- volume e mudo
+class MuteToggle(CanvasButton):
+    """Botão de mudo com ícone de alto-falante (``kind="output"``) ou microfone (``"input"``), quadrado e arredondado.
+
+    Silenciado: barra diagonal sobre o ícone, cor de mudo e o rótulo ``text`` ("Som, mudo"); nunca só cor.
+    ``set_muted`` só muda o desenho (o app chama ``command`` por ação do usuário: clique, Espaço, Enter)."""
+
+    BG_ROLE = "bg"
+
+    def __init__(
+        self, master: tk.Misc, *, kind: str, command: Callable[[], None] | None = None,
+        text: str = "", tooltip_text: str | Callable[[], str] | None = None,
+    ) -> None:
+        super().__init__(master, text=text, command=command, width=theme.px(36), height=theme.px(36),
+                         tooltip_text=tooltip_text)  # type: ignore[arg-type]
+        self.kind = kind
+        self._muted = False
+
+    @property
+    def muted(self) -> bool:
+        return self._muted
+
+    def set_muted(self, on: bool) -> None:
+        if bool(on) != self._muted:
+            self._muted = bool(on)
+            self.redraw()
+
+    def _apply_size(self) -> None:
+        self.configure(width=theme.px(36), height=theme.px(36))
+
+    def _paint(self, w: int, h: int) -> None:
+        p = theme.palette()
+        state = self.visual_state
+        muted = self._muted and state != "disabled"  # sem áudio: ícone neutro, o estado está no texto "Sem áudio"
+        if state == "disabled":
+            fill, outline, fg = p.disabled_bg, p.border, p.muted
+        else:
+            fill = {"pressed": p.key_pressed, "hover": p.key_hover}.get(state, p.key_bg)
+            if muted:
+                fill = theme.mix(fill, p.danger_text, 0.16)
+            outline = p.accent_line if self._focus else p.key_border
+            fg = p.danger_text if muted else p.fg
+        round_rect(self, 0, 0, w, h, theme.px(10), fill=fill, outline=outline, width=theme.px(2) if self._focus else 1)
+        k = min(w, h) / 36  # o ícone é desenhado numa grade de 36 unidades
+        ox, oy = (w - 36 * k) / 2, (h - 36 * k) / 2
+
+        def pt(x: float, y: float) -> tuple[float, float]:
+            return ox + x * k, oy + y * k
+
+        lw = max(2, round(2 * k))
+        tags = (_PAINT,)
+        if self.kind == "input":
+            for box in ((14.5, 6.5, 21.5, 13.5), (14.5, 14.5, 21.5, 21.5)):
+                self.create_oval(*pt(box[0], box[1]), *pt(box[2], box[3]), fill=fg, outline=fg, tags=tags)
+            self.create_rectangle(*pt(14.5, 10), *pt(21.5, 18), fill=fg, outline=fg, tags=tags)
+            self.create_arc(*pt(10.5, 11.5), *pt(25.5, 26.5), start=180, extent=180, style="arc", outline=fg,
+                            width=lw, tags=tags)
+            self.create_line(*pt(18, 26.5), *pt(18, 30.5), fill=fg, width=lw, capstyle="round", tags=tags)
+            self.create_line(*pt(14, 30.5), *pt(22, 30.5), fill=fg, width=lw, capstyle="round", tags=tags)
+        else:
+            body = [pt(*xy) for xy in ((8, 14), (13, 14), (19.5, 8.5), (19.5, 27.5), (13, 22), (8, 22))]
+            self.create_polygon(*[v for xy in body for v in xy], fill=fg, outline=fg, width=1, joinstyle="round", tags=tags)
+            if not muted:
+                for r in (5, 9.5):
+                    self.create_arc(*pt(19.5 - r, 18 - r), *pt(19.5 + r, 18 + r), start=-45, extent=90, style="arc",
+                                    outline=fg, width=lw, tags=tags)
+        if muted:  # barra diagonal com um vão na cor do fundo para destacá-la do ícone
+            self.create_line(*pt(8, 7), *pt(29, 29), fill=fill, width=lw + max(2, round(3 * k)), capstyle="round", tags=tags)
+            self.create_line(*pt(8, 7), *pt(29, 29), fill=fg, width=lw, capstyle="round", tags=tags)
+
+
+class VolumeSlider(_CanvasBase):
+    """Slider horizontal de 0 a 100 (trilho, preenchimento e botão arrastável).
+
+    ``on_change(percent, commit)``: ``commit=False`` a cada passo do arrasto, ``commit=True`` ao soltar e a cada
+    passo de teclado ou roda. ``set_value`` e ``set_muted`` só redesenham (eco da API). Mudo: preenchimento em cor
+    neutra (o valor "Mudo" aparece em texto ao lado). Teclado: setas ±5, PageUp/PageDown ±10, Home 0, End 100."""
+
+    BG_ROLE = "bg"
+
+    def __init__(
+        self, master: tk.Misc, *, text: str = "", on_change: Callable[[int, bool], None] | None = None,
+        tooltip_text: str | Callable[[], str] | None = None, key_step: Callable[[int, str], int | None] | None = None,
+        wheel_step: Callable[[int, int], int] | None = None,
+    ) -> None:
+        super().__init__(master, width=theme.px(160), height=theme.px(36), text=text, tooltip_text=tooltip_text)  # type: ignore[arg-type]
+        self.on_change = on_change
+        self._key_step = key_step or (lambda cur, key: None)
+        self._wheel_step = wheel_step or (lambda cur, d: max(0, min(100, cur + (5 if d > 0 else -5))))
+        self._value = 100
+        self._muted = False
+        self._dragging = False
+        self.bind("<ButtonPress-1>", self._on_press, add="+")
+        self.bind("<B1-Motion>", self._on_motion, add="+")
+        self.bind("<ButtonRelease-1>", self._on_release, add="+")
+        self.bind("<MouseWheel>", self._on_wheel, add="+")
+        self.bind("<Button-4>", lambda e: self._wheel(1), add="+")
+        self.bind("<Button-5>", lambda e: self._wheel(-1), add="+")
+        self.bind("<Key>", self._on_key, add="+")
+
+    # ---- estado
+    @property
+    def value(self) -> int:
+        return self._value
+
+    @property
+    def muted(self) -> bool:
+        return self._muted
+
+    @property
+    def dragging(self) -> bool:
+        return self._dragging
+
+    def set_value(self, percent: int) -> None:
+        v = max(0, min(100, int(percent)))
+        if v != self._value:
+            self._value = v
+            self.redraw()
+
+    def set_muted(self, on: bool) -> None:
+        if bool(on) != self._muted:
+            self._muted = bool(on)
+            self.redraw()
+
+    def _apply_size(self) -> None:
+        self.configure(height=theme.px(36))
+
+    # ---- geometria
+    def _geometry(self, w: int) -> tuple[float, float]:
+        edge = theme.px(11)  # raio do botão + folga do anel
+        return edge, max(edge + 1, w - edge)
+
+    def _x_to_value(self, x: float) -> int:
+        left, right = self._geometry(max(1, self.winfo_width()))
+        return max(0, min(100, int(round((x - left) * 100 / (right - left)))))
+
+    # ---- entrada
+    def _emit(self, value: int, commit: bool) -> None:
+        self._value = value
+        self.redraw()
+        if self.on_change is not None:
+            self.on_change(value, commit)
+
+    def _on_press(self, e: tk.Event) -> None:
+        if self._disabled:
+            return
+        self.focus_set()
+        self._dragging = True
+        self._emit(self._x_to_value(e.x), False)
+
+    def _on_motion(self, e: tk.Event) -> None:
+        if self._dragging and not self._disabled:
+            value = self._x_to_value(e.x)
+            if value != self._value:
+                self._emit(value, False)
+
+    def _on_release(self, e: tk.Event) -> None:
+        if not self._dragging:
+            return
+        self._dragging = False
+        self._emit(self._x_to_value(e.x), True)
+
+    def _on_wheel(self, e: tk.Event) -> str:
+        delta = getattr(e, "delta", 0)
+        if delta:
+            self._wheel(1 if delta > 0 else -1)
+        return "break"
+
+    def _wheel(self, direction: int) -> str:
+        if not self._disabled and not self._dragging:
+            new = self._wheel_step(self._value, direction)
+            if new != self._value:
+                self._emit(new, True)
+        return "break"
+
+    def _on_key(self, e: tk.Event) -> str | None:
+        if self._disabled:
+            return None
+        new = self._key_step(self._value, e.keysym)
+        if new is None:
+            return None  # Tab, Espaço, dígitos e o resto seguem o caminho normal
+        if new != self._value:
+            self._emit(new, True)
+        return "break"
+
+    # ---- desenho
+    def _paint(self, w: int, h: int) -> None:
+        p = theme.palette()
+        left, right = self._geometry(w)
+        cy = h / 2
+        th = theme.px(6)
+        disabled = self._disabled
+        # borda do trilho >= 3:1 sobre o fundo nos dois temas; o miolo é mais claro para o preenchimento se destacar
+        edge = p.border if disabled else theme.mix(p.bg, p.fg, 0.5)
+        round_rect(self, left - th / 2, cy - th / 2, right + th / 2, cy + th / 2, th / 2,
+                   fill=theme.mix(p.bg, p.fg, 0.12), outline=edge, width=1)
+        x = left + (right - left) * self._value / 100
+        if not disabled and self._value > 0:
+            fill = p.muted if self._muted else p.accent_line
+            round_rect(self, left - th / 2, cy - th / 2, x + th / 2, cy + th / 2, th / 2, fill=fill)
+        r = theme.px(9)
+        if disabled:
+            round_rect(self, x - r, cy - r, x + r, cy + r, r, fill=p.disabled_bg, outline=p.border, width=1)
+            return
+        if self._focus:
+            ring = r + theme.px(3)
+            round_rect(self, x - ring, cy - ring, x + ring, cy + ring, ring, fill=p.accent_line)
+            round_rect(self, x - ring + theme.px(2), cy - ring + theme.px(2), x + ring - theme.px(2),
+                       cy + ring - theme.px(2), ring - theme.px(2), fill=p.bg)
+        thumb = p.muted if self._muted else p.accent_line
+        if self._dragging:
+            thumb = theme.shade(thumb, 0.16)
+        elif self._hover:
+            thumb = theme.shade(thumb, 0.08)
+        round_rect(self, x - r, cy - r, x + r, cy + r, r, fill=thumb, outline=p.bg, width=theme.px(2))

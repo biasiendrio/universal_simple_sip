@@ -11,8 +11,9 @@ from tkinter import ttk
 from typing import Callable
 
 from softphone.ui import theme
-from softphone.ui.viewmodel import AccountRow, DialpadModel
-from softphone.ui.widgets import CallButton, KeyButton, NumberField
+from softphone.core.events import AudioLevels
+from softphone.ui.viewmodel import AccountRow, AudioLevelsModel, DialpadModel
+from softphone.ui.widgets import CallButton, KeyButton, MuteToggle, NumberField, VolumeSlider
 
 AUTO_LABEL = "Automática (padrão)"
 _KEYS = DialpadModel.KEYS
@@ -27,11 +28,20 @@ class DialpadView(ttk.Frame):
         *,
         on_call: Callable[[str, str | None], None],
         on_dtmf: Callable[[str], bool],
+        on_volume: Callable[[str, int, bool], None] | None = None,
+        on_mute: Callable[[str, bool], None] | None = None,
+        levels: AudioLevels | None = None,
+        audio_available: bool = True,
     ) -> None:
-        """``on_dtmf(digit)`` devolve ``True`` se enviou DTMF (ativa conectada); senão digita no campo."""
+        """``on_dtmf(digit)`` devolve ``True`` se enviou DTMF (ativa conectada); senão digita no campo.
+
+        ``on_volume(direction, percent, commit)`` e ``on_mute(direction, on)`` levam os controles de som e microfone
+        à API (``direction`` é ``"output"`` ou ``"input"``); ``levels`` é o estado inicial."""
         px = theme.px
         super().__init__(master, padding=(0, px(18), 0, px(16)))
         self._on_call, self._on_dtmf = on_call, on_dtmf
+        self._on_volume, self._on_mute = on_volume, on_mute
+        self.audio = AudioLevelsModel(levels, available=audio_available)
         self._account_ids: list[str | None] = [None]
         self.number = tk.StringVar()
         self.account = tk.StringVar(value=AUTO_LABEL)
@@ -66,11 +76,80 @@ class DialpadView(ttk.Frame):
         self.call_button.grid(row=6, column=0, columnspan=3, sticky="ew", pady=(gap - key_gap // 2, 0))
         self.call_button.bind("<Key>", self._key_typed, add="+")
 
+        self._audio_rows: dict[str, dict[str, tk.Misc]] = {}
+        for i, direction in enumerate(AudioLevelsModel.DIRECTIONS):
+            self._build_audio_row(pad, 7 + i, direction, first=i == 0)
+        self._sync_audio()
+
         self.entry.bind("<Return>", lambda _e: self._call())
         self.entry.bind("<KP_Enter>", lambda _e: self._call())
         self.number.trace_add("write", lambda *_a: self._sync_call_button())
         self._sync_call_button()
         self.bind("<Configure>", lambda _e: self.relayout())
+
+    # ---- volume e mudo
+    def _build_audio_row(self, pad: ttk.Frame, row: int, direction: str, *, first: bool) -> None:
+        px = theme.px
+        frame = ttk.Frame(pad)
+        frame.grid(row=row, column=0, columnspan=3, sticky="ew", pady=(px(14) if first else px(4), 0))
+        mute = MuteToggle(frame, kind=direction, command=lambda d=direction: self._mute_clicked(d),
+                          tooltip_text=lambda d=direction: self.audio.mute_hint(d))
+        mute.pack(side="left")
+        ttk.Label(frame, text=self.audio.label(direction), width=9).pack(side="left", padx=(px(8), px(4)))
+        value = ttk.Label(frame, width=9, anchor="e", style="Section.TLabel")
+        value.pack(side="right", padx=(px(4), px(4)))
+        slider = VolumeSlider(
+            frame, on_change=lambda v, commit, d=direction: self._slider_changed(d, v, commit),
+            tooltip_text=lambda d=direction: self.audio.slider_hint(d),
+            key_step=AudioLevelsModel.step, wheel_step=AudioLevelsModel.wheel_step,
+        )
+        slider.pack(side="left", fill="x", expand=True)
+        self._audio_rows[direction] = {"frame": frame, "mute": mute, "slider": slider, "value": value}
+
+    def _mute_clicked(self, direction: str) -> None:
+        on = self.audio.set_muted(direction, self.audio.toggled(direction))
+        self._sync_audio()
+        self._send(self._on_mute, direction, on)
+
+    def _slider_changed(self, direction: str, percent: int, commit: bool) -> None:
+        value = self.audio.set_volume(direction, percent, commit=commit)
+        self._sync_audio(skip_slider=direction)
+        self._send(self._on_volume, direction, value, commit)
+
+    @staticmethod
+    def _send(callback: Callable[..., None] | None, *args: object) -> None:
+        if callback is not None:
+            callback(*args)
+
+    def set_levels(self, levels: AudioLevels) -> None:
+        """Eco da API (``AudioLevelsChanged``): confirma o estado sem reenviar nada."""
+        if self.audio.apply_event(levels):
+            self._sync_audio()
+
+    def resync_levels(self, levels: AudioLevels) -> None:
+        """Depois de a API recusar uma mudança: mostra exatamente o estado real, sem filtro de eco."""
+        self.audio.resync(levels)
+        self._sync_audio()
+
+    def set_audio_available(self, available: bool) -> None:
+        if available != self.audio.available:
+            self.audio.available = available
+            self._sync_audio()
+
+    def _sync_audio(self, *, skip_slider: str | None = None) -> None:
+        """Copia o modelo para os widgets (valor, mudo, textos, habilitado)."""
+        m = self.audio
+        state = "normal" if m.available else "disabled"
+        for d, w in self._audio_rows.items():
+            mute, slider, value = w["mute"], w["slider"], w["value"]
+            mute.text, slider.text = m.mute_text(d), m.slider_text(d)
+            mute.set_muted(m.muted(d))
+            slider.set_muted(m.muted(d))
+            if d != skip_slider:
+                slider.set_value(m.volume(d))
+            mute.configure_state(state)
+            slider.configure_state(state)
+            value.configure(text=m.percent_text(d))
 
     # ---- layout
     def relayout(self) -> None:
@@ -81,18 +160,27 @@ class DialpadView(ttk.Frame):
         width, height = self.winfo_width(), self.winfo_height()
         if width <= 1 or height <= 1:  # ainda não mapeado
             return
-        side = max(px(24), (width - px(_MAX_WIDTH)) // 2)
+        # Largura do bloco: o teto de design, mas nunca menos que o bloco pede. Assim o pedido total (bloco + 2*side)
+        # fica <= à largura atual e não realimenta o crescimento da janela a cada <Configure>.
+        block = max(px(_MAX_WIDTH), self._pad.winfo_reqwidth())
+        side = max(px(24), (width - block) // 2)
         if str(self._pad.pack_info().get("padx")) != str(side):
             self._pad.pack_configure(padx=side)
         gap, key_gap = px(16), px(10)
         fixed = (
             self.field.winfo_reqheight() + self._account_row.winfo_reqheight() + 2 * gap
             + (gap - key_gap // 2) + self.call_button.winfo_reqheight() + 4 * key_gap + px(18) + px(16)
+            + sum(int(r["frame"].winfo_reqheight()) for r in self._audio_rows.values()) + px(14) + px(4)
         )
         key_h = (height - fixed) // 4
         key_h = max(px(_KEY_H_MIN), min(px(_KEY_H_MAX), key_h))
         for btn in self.keys.values():
             btn.set_height(key_h)
+
+    def shrinkable_height(self) -> int:
+        """Quanto a aba ainda pode encolher (as 4 fileiras de teclas até a altura mínima); o app usa no ``minsize``."""
+        key_h = max(int(b.winfo_reqheight()) for b in self.keys.values())
+        return max(0, 4 * (key_h - theme.px(_KEY_H_MIN)))
 
     def _sync_call_button(self) -> None:
         self.call_button.configure_state("normal" if DialpadModel.can_call(self.number.get()) else "disabled")

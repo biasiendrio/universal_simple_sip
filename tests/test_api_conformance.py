@@ -46,7 +46,7 @@ class ConformanceTest(unittest.TestCase):
         expected = {"start", "stop", "list_accounts", "get_account", "set_account", "remove_account", "set_default_account",
                     "get_default_account_id", "get_account_statuses", "register", "unregister", "call", "answer", "reject",
                     "hangup", "hangup_all", "set_mute", "set_hold", "switch_to", "send_dtmf", "list_calls", "get_audio_settings",
-                    "set_audio_settings", "list_audio_devices", "get_active_audio_backend", "get_app_settings", "set_app_settings",
+                    "set_audio_settings", "get_audio_levels", "set_volume", "set_muted", "list_audio_devices", "get_active_audio_backend", "get_app_settings", "set_app_settings",
                     "get_secret_storage_info", "set_sip_trace", "get_sip_trace_path", "get_sip_trace_buffer"}
         self.assertEqual(set(api_methods()), expected)
 

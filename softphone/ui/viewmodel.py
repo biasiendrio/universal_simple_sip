@@ -8,6 +8,7 @@ from typing import Iterable
 from softphone.config.models import Account
 from softphone.core.api import AccountStatus
 from softphone.core.events import (
+    AudioLevels,
     CallStateChanged,
     IncomingCall,
     RegistrationChanged,
@@ -372,3 +373,182 @@ class AccountsViewModel:
 
     def enabled_rows(self) -> list[AccountRow]:
         return [r for r in self.rows if r.account.enabled]
+
+
+class AudioLevelsModel:
+    """Volume e mudo de som ("output") e microfone ("input") na aba Discador (sem Tk).
+
+    A UI é otimista: ``set_volume``/``set_muted`` mudam o estado local na hora; ``apply_event`` confirma com o
+    ``AudioLevelsChanged`` da API. O núcleo só emite o evento quando o valor muda, então durante o arrasto (e até
+    chegar o eco do último valor enviado) os ecos antigos do volume são ignorados, senão o slider pularia para trás."""
+
+    DIRECTIONS = ("output", "input")
+    LABELS = {"output": "Som", "input": "Microfone"}
+    _OF = {"output": "do som", "input": "do microfone"}  # "Silenciar o som" / "o microfone"
+    _THE = {"output": "o som", "input": "o microfone"}
+    STEP = 5
+    PAGE = 10
+    NO_AUDIO = "Sem áudio"
+    NO_AUDIO_HINT = "Nenhum dispositivo de áudio disponível. Escolha um em Ferramentas > Configurações."
+
+    def __init__(self, levels: AudioLevels | None = None, *, available: bool = True) -> None:
+        self.available = available
+        self._volume = {"output": 100, "input": 100}
+        self._muted = {"output": False, "input": False}
+        self._confirmed = dict(self._volume)
+        self._dragging = {"output": False, "input": False}
+        self._expect: dict[str, int | None] = {"output": None, "input": None}
+        self._confirmed_muted = dict(self._muted)
+        self._expect_muted: dict[str, bool | None] = {"output": None, "input": None}
+        if levels is not None:
+            self._load(levels)
+
+    # ---- valores
+    @staticmethod
+    def clamp(value: float) -> int:
+        """Inteiro de 0 a 100 (sem passar de 100%)."""
+        return max(0, min(100, int(round(value))))
+
+    @classmethod
+    def step(cls, current: int, key: str) -> int | None:
+        """Novo valor para uma tecla do slider (setas ±5, PageUp/PageDown ±10, Home 0, End 100); ``None`` se não é do slider."""
+        delta = {
+            "Left": -cls.STEP, "Down": -cls.STEP, "Right": cls.STEP, "Up": cls.STEP,
+            "Prior": cls.PAGE, "Next": -cls.PAGE,
+        }
+        if key == "Home":
+            return 0
+        if key == "End":
+            return 100
+        if key in delta:
+            return cls.clamp(current + delta[key])
+        return None
+
+    @classmethod
+    def wheel_step(cls, current: int, direction: int) -> int:
+        """Roda do mouse: ``direction`` > 0 sobe, < 0 desce, ±5."""
+        return cls.clamp(current + (cls.STEP if direction > 0 else -cls.STEP))
+
+    def _check(self, direction: str) -> None:
+        if direction not in self.DIRECTIONS:
+            raise ValueError(f"direção inválida: {direction!r}")
+
+    def _load(self, levels: AudioLevels) -> None:
+        self._volume.update(output=self.clamp(levels.output_volume), input=self.clamp(levels.input_volume))
+        self._confirmed.update(self._volume)
+        self._muted.update(output=bool(levels.output_muted), input=bool(levels.input_muted))
+        self._confirmed_muted.update(self._muted)
+
+    @property
+    def levels(self) -> AudioLevels:
+        return AudioLevels(self._volume["output"], self._volume["input"], self._muted["output"], self._muted["input"])
+
+    def volume(self, direction: str) -> int:
+        self._check(direction)
+        return self._volume[direction]
+
+    def muted(self, direction: str) -> bool:
+        self._check(direction)
+        return self._muted[direction]
+
+    def dragging(self, direction: str) -> bool:
+        return self._dragging[direction]
+
+    # ---- ações do usuário
+    def set_volume(self, direction: str, percent: float, *, commit: bool) -> int:
+        """Valor limitado a 0-100 que deve ir para a API. ``commit=False`` é um passo do arrasto."""
+        self._check(direction)
+        value = self.clamp(percent)
+        self._volume[direction] = value
+        if commit:
+            self._dragging[direction] = False
+            self._expect[direction] = value if value != self._confirmed[direction] else None
+        else:
+            self._dragging[direction] = True
+            self._expect[direction] = None
+        return value
+
+    def set_muted(self, direction: str, on: bool) -> bool:
+        self._check(direction)
+        self._muted[direction] = bool(on)
+        self._expect_muted[direction] = self._muted[direction] if self._muted[direction] != self._confirmed_muted[direction] else None
+        return self._muted[direction]
+
+    def resync(self, levels: AudioLevels) -> bool:
+        """Volta ao estado real da API (p. ex. depois de um valor recusado): descarta arrasto e ecos esperados."""
+        before = (dict(self._volume), dict(self._muted))
+        self._dragging.update(output=False, input=False)
+        self._expect.update(output=None, input=None)
+        self._expect_muted.update(output=None, input=None)
+        self._load(levels)
+        self._confirmed_muted.update(self._muted)
+        return before != (self._volume, self._muted)
+
+    def toggled(self, direction: str) -> bool:
+        """Valor do mudo depois de alternar (não altera o estado)."""
+        return not self.muted(direction)
+
+    def apply_event(self, levels: AudioLevels) -> bool:
+        """Confirma com o ``AudioLevelsChanged``; devolve ``True`` se algo visível mudou."""
+        before = (dict(self._volume), dict(self._muted))
+        for d, vol, mute in (
+            ("output", levels.output_volume, levels.output_muted),
+            ("input", levels.input_volume, levels.input_muted),
+        ):
+            vol = self.clamp(vol)
+            self._confirmed[d] = vol
+            self._confirmed_muted[d] = bool(mute)
+            expect_mute = self._expect_muted[d]
+            if expect_mute is None or bool(mute) == expect_mute:
+                self._expect_muted[d] = None
+                self._muted[d] = bool(mute)  # senão: eco atrasado de um mudo anterior ao último clique
+            if self._dragging[d]:
+                continue  # o usuário manda: ecos do arrasto não mexem no slider
+            expect = self._expect[d]
+            if expect is not None and vol != expect:
+                continue  # eco atrasado de um valor anterior ao último enviado
+            self._expect[d] = None
+            self._volume[d] = vol
+        return before != (self._volume, self._muted)
+
+    # ---- textos
+    def label(self, direction: str) -> str:
+        self._check(direction)
+        return self.LABELS[direction]
+
+    def percent_text(self, direction: str) -> str:
+        """Valor ao lado do slider: ``80%``, ``Mudo`` ou ``Sem áudio``."""
+        self._check(direction)
+        if not self.available:
+            return self.NO_AUDIO
+        return "Mudo" if self._muted[direction] else f"{self._volume[direction]}%"
+
+    def slider_text(self, direction: str) -> str:
+        """Rótulo acessível do slider: ``Som, 80%`` / ``Som, mudo`` / ``Som, sem áudio``."""
+        self._check(direction)
+        name = self.LABELS[direction]
+        if not self.available:
+            return f"{name}, sem áudio"
+        return f"{name}, mudo" if self._muted[direction] else f"{name}, {self._volume[direction]}%"
+
+    def mute_text(self, direction: str) -> str:
+        """Rótulo acessível do botão de mudo (estado em texto): ``Som, mudo`` / ``Som, ativo``."""
+        self._check(direction)
+        name = self.LABELS[direction]
+        if not self.available:
+            return f"{name}, sem áudio"
+        return f"{name}, mudo" if self._muted[direction] else f"{name}, ativo"
+
+    def mute_hint(self, direction: str) -> str:
+        """Dica do botão de mudo: ``Silenciar o som`` / ``Ativar o som``."""
+        self._check(direction)
+        if not self.available:
+            return self.NO_AUDIO_HINT
+        verb = "Ativar" if self._muted[direction] else "Silenciar"
+        return f"{verb} {self._THE[direction]}"
+
+    def slider_hint(self, direction: str) -> str:
+        self._check(direction)
+        if not self.available:
+            return self.NO_AUDIO_HINT
+        return f"Volume {self._OF[direction]}: setas ajustam de 5 em 5, Home e End vão ao mínimo e ao máximo"

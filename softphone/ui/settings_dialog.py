@@ -9,7 +9,7 @@ import tkinter as tk
 from tkinter import messagebox, ttk
 from typing import Callable
 
-from softphone.config.models import MAX_MAX_CALLS, MIN_MAX_CALLS, AudioSettings
+from softphone.config.models import MAX_MAX_CALLS, MIN_MAX_CALLS
 from softphone.ui import theme
 from softphone.ui.widgets import RoundButton
 
@@ -140,7 +140,8 @@ class SettingsDialog(tk.Toplevel):
         if self._devices is None:
             self.error.configure(text="Aguarde a listagem dos dispositivos.")
             return
-        audio = AudioSettings(
+        audio = dataclasses.replace(
+            self._api.get_app_settings().audio,  # preserva volume e mudo (não são desta tela)
             backend=self.backend.get(),
             input_id=self._in_ids[max(0, self.in_combo.current())],
             output_id=self._out_ids[max(0, self.out_combo.current())],

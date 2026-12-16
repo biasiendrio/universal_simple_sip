@@ -53,7 +53,8 @@ class HistoryView(ttk.Frame):
             ("date", "Data", 110), ("dur", "Duração", 76), ("result", "Resultado", 150),
         ):
             self.tree.heading(col, text=text, anchor="w")
-            self.tree.column(col, width=px(width), anchor="w")
+            # largura inicial enxuta (as colunas esticam em janela larga): o Treeview pede a soma delas e não pode alargar a janela
+            self.tree.column(col, width=px(width) // 2, anchor="w")
         scroll = ttk.Scrollbar(table, orient="vertical", command=self.tree.yview)
         self.tree.configure(yscrollcommand=scroll.set)
         scroll.pack(side="right", fill="y")

@@ -109,7 +109,8 @@ class ContactsView(ttk.Frame):
         self.tree = ttk.Treeview(table, columns=cols, show="headings", selectmode="browse", height=8)
         for col, text, width in (("name", "Nome", 160), ("number", "Número", 110), ("account", "Conta preferida", 130), ("note", "Observação", 160)):
             self.tree.heading(col, text=text, anchor="w")
-            self.tree.column(col, width=px(width), anchor="w")
+            # largura inicial enxuta (as colunas esticam em janela larga): o Treeview pede a soma delas e não pode alargar a janela
+            self.tree.column(col, width=px(width) * 3 // 5, anchor="w")
         scroll = ttk.Scrollbar(table, orient="vertical", command=self.tree.yview)
         self.tree.configure(yscrollcommand=scroll.set)
         scroll.pack(side="right", fill="y")

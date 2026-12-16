@@ -66,7 +66,7 @@ def settings_to_dict(s: AppSettings) -> dict[str, Any]:
         "version": CONFIG_VERSION,
         "accounts": [account_to_dict(a) for a in s.accounts],
         "default_account_id": s.default_account_id,
-        "audio": asdict(s.audio),
+        "audio": {**asdict(s.audio), "output_muted": False, "input_muted": False},  # mudo nunca persiste
         "max_calls": s.max_calls,
         "reject_code": s.reject_code,
         "sip_trace": s.sip_trace,
@@ -128,6 +128,12 @@ def settings_from_dict(data: Any) -> AppSettings:
         for name in _AUDIO_FIELDS
         if name in raw_audio
     }
+
+    for name in ("output_volume", "input_volume"):  # fora da faixa: limita
+        if name in audio_kwargs:
+            audio_kwargs[name] = max(0, min(100, audio_kwargs[name]))
+    audio_kwargs["output_muted"] = False  # abre sempre com som, mesmo que o arquivo diga o contrário
+    audio_kwargs["input_muted"] = False
 
     defaults = AppSettings()
     default_id = data.get("default_account_id")

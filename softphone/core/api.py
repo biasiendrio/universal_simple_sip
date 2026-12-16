@@ -14,7 +14,7 @@ from typing import Protocol
 from softphone.audio.base import AudioDevice
 from softphone.config.models import Account, AppSettings, AudioSettings
 from softphone.config.secrets import SecretStorageInfo
-from softphone.core.events import CallStateChanged
+from softphone.core.events import AudioLevels, CallStateChanged
 from softphone.domain.enums import RegState
 from softphone.persistence.contacts_repo import ContactsRepository
 from softphone.persistence.history_repo import HistoryRepository
@@ -98,6 +98,16 @@ class SoftphoneAPI(Protocol):
     def get_audio_settings(self) -> AudioSettings: ...
 
     def set_audio_settings(self, s: AudioSettings) -> None: ...
+
+    def get_audio_levels(self) -> AudioLevels:
+        """Volume e mudo globais (instantâneo imutável)."""
+
+    def set_volume(self, direction: str, percent: int, *, commit: bool = True) -> None:
+        """``direction`` "output" (som) ou "input" (microfone); ``percent`` inteiro 0-100.
+        ``commit=False`` (arrasto do slider) não grava em disco. Valor inválido: ``AccountError``."""
+
+    def set_muted(self, direction: str, on: bool) -> None:
+        """Mudo global de "output" ou "input"; não é gravado em disco. Valor inválido: ``AccountError``."""
 
     def list_audio_devices(self) -> tuple[list[AudioDevice], list[AudioDevice]]: ...
 

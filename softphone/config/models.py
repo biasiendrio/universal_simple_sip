@@ -37,6 +37,10 @@ class AudioSettings:
     input_id: str | None = None
     output_id: str | None = None
     ringtone: bool = True
+    output_volume: int = 100  # 0-100 (som); só persiste o volume
+    input_volume: int = 100  # 0-100 (microfone)
+    output_muted: bool = False  # nunca gravado como True: abre sempre com som
+    input_muted: bool = False
 
 
 @dataclass
@@ -143,4 +147,11 @@ def validate_app_settings(s: AppSettings) -> list[str]:
         errors.append("O código de rejeição deve ser 486 ou 603.")
     if s.audio.backend not in ("auto", "sounddevice", "subprocess", "null"):
         errors.append("Backend de áudio inválido.")
+    for name, label in (("output_volume", "do som"), ("input_volume", "do microfone")):
+        v = getattr(s.audio, name)
+        if not _is_int(v) or not 0 <= v <= 100:
+            errors.append(f"O volume {label} deve ser um inteiro entre 0 e 100.")
+    for name, label in (("output_muted", "do som"), ("input_muted", "do microfone")):
+        if not isinstance(getattr(s.audio, name), bool):
+            errors.append(f"O mudo {label} deve ser verdadeiro ou falso.")
     return errors

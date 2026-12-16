@@ -756,6 +756,33 @@ class DialogMiscTest(RigCase):
         self.assertTrue(self.rig.last_state(cid).muted)
         self.assertTrue(self.sess(cid).media.muted)
 
+    def test_media_receives_levels_getter_from_env(self):
+        """O ``MediaStream`` da chamada lê os níveis globais pelo ``CallEnv.get_levels`` (volume e mudo globais)."""
+        from softphone.core.events import AudioLevels
+        from tests.core_rig import FakeMedia
+
+        seen = []
+
+        def factory(*a, **kw):
+            seen.append(kw.get("levels"))
+            return FakeMedia(*a, **kw)
+
+        current = [AudioLevels(output_volume=40, input_muted=True)]
+        self.rig.env.media_factory = factory
+        self.rig.env.get_levels = lambda: current[0]
+        cid, _p = self.rig.connected_call()
+        self.assertEqual(len(seen), 1)
+        self.assertIsNotNone(seen[0])
+        self.assertEqual(seen[0](), AudioLevels(output_volume=40, input_muted=True))
+        current[0] = AudioLevels()
+        self.assertEqual(seen[0](), AudioLevels(), "o getter reflete mudanças a meio da chamada")
+        self.assertFalse(self.sess(cid).muted, "mudo global não liga o Mudo por chamada")
+
+    def test_env_default_levels_are_unity_and_unmuted(self):
+        from softphone.core.events import AudioLevels
+
+        self.assertEqual(self.rig.env.get_levels(), AudioLevels(100, 100, False, False))
+
     def test_dialog_removed_from_runtime_on_end(self):
         cid, p = self.rig.connected_call()
         self.assertEqual(self.rig.rt(0).active_calls, 1)
