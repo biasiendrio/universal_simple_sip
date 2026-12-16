@@ -9,6 +9,7 @@ from typing import Callable
 
 from softphone.persistence.history_repo import HistoryEntry
 from softphone.ui import formatting, theme
+from softphone.ui.widgets import ButtonRow, RoundButton
 from softphone.ui.clipboard import COPIED_NUMBER_MESSAGE, copy_text
 from softphone.ui.viewmodel import AccountRow
 
@@ -59,13 +60,12 @@ class HistoryView(ttk.Frame):
         self.tree.pack(side="left", fill="both", expand=True)
         theme.setup_tree(self.tree)  # inclui a tag "missed" (texto vermelho; o tipo também diz "Perdida")
 
-        bar = ttk.Frame(self)
+        bar = ButtonRow(self)  # quebra em 2 linhas quando não cabe (janela de 440 px)
         bar.pack(fill="x")
-        ttk.Button(bar, text="Ligar", style="Success.TButton", command=self._call_selected).pack(side="left", padx=(0, px(8)))
-        ttk.Button(bar, text="Adicionar contato...", command=self._add_contact).pack(side="left", padx=(0, px(8)))
-        self.copy_button = ttk.Button(bar, text="Copiar número", command=self._copy_number, state="disabled")
-        self.copy_button.pack(side="left")
-        ttk.Button(bar, text="Apagar", style="DangerSoft.TButton", command=self._delete).pack(side="right")
+        bar.add(RoundButton(bar, text="Ligar", style="Success.TButton", command=self._call_selected))
+        bar.add(RoundButton(bar, text="Adicionar contato...", command=self._add_contact))
+        self.copy_button = bar.add(RoundButton(bar, text="Copiar número", command=self._copy_number, state="disabled"))
+        bar.add(RoundButton(bar, text="Apagar", style="DangerSoft.TButton", command=self._delete), "right")
 
         self._menu = tk.Menu(self, tearoff=False)
         self._menu.add_command(label="Ligar", command=self._call_selected)

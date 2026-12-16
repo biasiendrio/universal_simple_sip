@@ -7,6 +7,7 @@ from tkinter import messagebox, ttk
 
 from softphone.core.api import AccountError
 from softphone.ui import theme
+from softphone.ui.widgets import RoundButton
 from softphone.ui.account_dialog import AccountDialog
 from softphone.ui.viewmodel import AccountsViewModel
 
@@ -21,7 +22,7 @@ class AccountsDialog(tk.Toplevel):
         theme.window_style(self, master, resizable=True)
         px = theme.px
         self.geometry(f"{px(860)}x{px(400)}")
-        self.minsize(px(640), px(300))
+        self.minsize(px(640), px(420))
 
         body = ttk.Frame(self, padding=(px(20), px(18)))
         body.pack(fill="both", expand=True)
@@ -32,8 +33,8 @@ class AccountsDialog(tk.Toplevel):
             ("Remover", self._remove, "DangerSoft.TButton"), ("Definir como padrão", self._default, "TButton"),
             ("Registrar", self._do_register, "TButton"), ("Cancelar registro", self._do_unregister, "TButton"),
         ):
-            ttk.Button(bar, text=text, style=style, command=cmd).pack(fill="x", pady=px(3))
-        ttk.Button(bar, text="Fechar", command=self.destroy).pack(fill="x", side="bottom")
+            RoundButton(bar, text=text, style=style, command=cmd).pack(fill="x")
+        RoundButton(bar, text="Fechar", command=self.destroy).pack(fill="x", side="bottom")
         table = ttk.Frame(body)
         table.pack(side="left", fill="both", expand=True)
         table.lower()  # a lista vem primeiro na ordem do Tab

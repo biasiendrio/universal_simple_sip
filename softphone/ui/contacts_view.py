@@ -8,6 +8,7 @@ from typing import Callable
 
 from softphone.persistence.contacts_repo import Contact
 from softphone.ui import theme
+from softphone.ui.widgets import ButtonRow, RoundButton
 from softphone.ui.clipboard import COPIED_NUMBER_MESSAGE, copy_text
 from softphone.ui.viewmodel import AccountRow
 
@@ -50,8 +51,8 @@ class ContactDialog(tk.Toplevel):
         self.error.grid(row=4, column=0, columnspan=2, sticky="w", pady=(px(6), 0))
         buttons = ttk.Frame(body)
         buttons.grid(row=5, column=0, columnspan=2, sticky="e", pady=(px(18), 0))
-        ttk.Button(buttons, text="Cancelar", command=self.destroy).pack(side="left", padx=(0, px(8)))
-        ttk.Button(buttons, text="Salvar", style="Accent.TButton", command=self._save).pack(side="left")
+        RoundButton(buttons, text="Cancelar", command=self.destroy).pack(side="left", padx=(0, px(2)))
+        RoundButton(buttons, text="Salvar", style="Accent.TButton", command=self._save).pack(side="left")
         self._combo = combo
         self.bind("<Escape>", lambda _e: self.destroy())
         self.bind("<Return>", lambda _e: self._save())
@@ -115,14 +116,13 @@ class ContactsView(ttk.Frame):
         self.tree.pack(side="left", fill="both", expand=True)
         theme.setup_tree(self.tree)
 
-        bar = ttk.Frame(self)
+        bar = ButtonRow(self)  # quebra em 2 linhas quando não cabe (janela de 440 px)
         bar.pack(fill="x")
-        ttk.Button(bar, text="Ligar", style="Success.TButton", command=self._call_selected).pack(side="left", padx=(0, px(8)))
-        ttk.Button(bar, text="Novo", style="Accent.TButton", command=self._add).pack(side="left", padx=(0, px(8)))
-        ttk.Button(bar, text="Editar", command=self._edit).pack(side="left", padx=(0, px(8)))
-        self.copy_button = ttk.Button(bar, text="Copiar número", command=self._copy_number, state="disabled")
-        self.copy_button.pack(side="left")
-        ttk.Button(bar, text="Excluir", style="DangerSoft.TButton", command=self._delete).pack(side="right")
+        bar.add(RoundButton(bar, text="Ligar", style="Success.TButton", command=self._call_selected))
+        bar.add(RoundButton(bar, text="Novo", style="Accent.TButton", command=self._add))
+        bar.add(RoundButton(bar, text="Editar", command=self._edit))
+        self.copy_button = bar.add(RoundButton(bar, text="Copiar número", command=self._copy_number, state="disabled"))
+        bar.add(RoundButton(bar, text="Excluir", style="DangerSoft.TButton", command=self._delete), "right")
         self.tree.bind("<Double-1>", lambda _e: self._call_selected())
         self.tree.bind("<Return>", lambda _e: self._call_selected())
         self.tree.bind("<Delete>", lambda _e: self._delete())

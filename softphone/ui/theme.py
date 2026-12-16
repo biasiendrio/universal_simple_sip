@@ -4,7 +4,8 @@
   ``SOFTPHONE_THEME`` (``light``/``dark``, para forçar) > ``GTK_THEME`` > ``gsettings color-scheme``
   > nome do ``gtk-theme`` > ``~/.config/gtk-3.0/settings.ini`` > ``kdeglobals`` > claro.
 * ``apply(root)`` usa ``clam`` como base, cria fontes nomeadas a partir da fonte do sistema e registra
-  todos os estilos (``Success.TButton``, ``Danger.TButton``, ``Key.TButton``, cartões de chamada, etc.).
+  todos os estilos (``Success.TButton``, ``Danger.TButton``, cartões de chamada, etc.).
+  Os botões do app são ``RoundButton`` (``widgets.py``) e pegam cores de ``button_colors``; os estilos ``*.TButton`` ficam como legado.
   É idempotente: pode ser chamada várias vezes no mesmo ``Tk`` (as fontes nomeadas são reconfiguradas no lugar).
 * ``reapply(root, scheme, ui_font, digit_font)`` troca tema e fontes ao vivo: reaplica os estilos, repinta os
   widgets ``tk`` nativos (menus, texto, listas, popdown do combobox, toplevels) e dispara ``<<ThemeChanged>>``
@@ -159,6 +160,78 @@ DARK_PALETTE = Palette(
 
 def palette_for(scheme: str) -> Palette:
     return DARK_PALETTE if scheme == DARK else LIGHT_PALETTE
+
+
+# ---------------------------------------------------------------- botões (RoundButton e estilos ttk legados)
+BUTTON_VARIANTS = ("neutral", "accent", "success", "danger", "warning", "danger_soft", "menu", "chip", "icon")
+BUTTON_SIZES = ("md", "compact", "menu")
+# Nome de estilo ttk (como era usado em ``ttk.Button``) -> variante.
+STYLE_VARIANTS = {
+    "TButton": "neutral", "Accent.TButton": "accent", "Success.TButton": "success", "Danger.TButton": "danger",
+    "Warning.TButton": "warning", "DangerSoft.TButton": "danger_soft", "MenuBar.TMenubutton": "menu",
+    "Chip.TButton": "chip", "Icon.TButton": "icon",
+}
+_FILLED_VARIANTS = ("accent", "success", "danger", "warning")
+
+
+@dataclass(frozen=True)
+class ButtonColors:
+    """Cores de uma variante de botão. ``disabled_*`` não precisam de contraste mínimo (o texto permanece e o Tab pula)."""
+
+    bg: str
+    fg: str
+    hover: str
+    pressed: str
+    border: str | None
+    ring: str  # anel de foco (>= 3:1 sobre bg, surface e os tons dos cartões)
+    disabled_bg: str
+    disabled_fg: str
+
+
+@dataclass(frozen=True)
+class ButtonMetrics:
+    """Medidas em pixels de tela (já escaladas por ``px``). O canvas inclui ``margin`` por lado para o anel de foco."""
+
+    height: int
+    radius: int
+    pad_x: int
+    min_width: int
+    margin: int
+    ring: int
+
+
+def button_colors(variant: str, scheme: str | Palette | None = None) -> ButtonColors:
+    """Cores do botão ``variant`` no tema atual (ou em ``scheme``: ``light``/``dark`` ou uma ``Palette``)."""
+    p = scheme if isinstance(scheme, Palette) else (palette_for(scheme) if scheme else palette())
+    common = dict(ring=p.accent_line, disabled_bg=p.disabled_bg, disabled_fg=p.muted)
+    if variant in _FILLED_VARIANTS:
+        color = {"accent": p.accent, "success": p.success, "danger": p.danger, "warning": p.warning}[variant]
+        fg = p.on_accent if variant == "accent" else on_color(color)
+        # hover/pressed escurecem nos dois temas: o texto claro ou escuro mantém o contraste
+        return ButtonColors(color, fg, mix(color, "#000000", 0.10), mix(color, "#000000", 0.20), None, **common)
+    if variant == "danger_soft":
+        return ButtonColors(p.button, p.danger_text, mix(p.button, p.danger, 0.04), mix(p.button, p.danger, 0.07), p.border, **common)
+    if variant == "menu":
+        return ButtonColors(p.surface_alt, p.fg, mix(p.surface_alt, p.fg, 0.12), mix(p.surface_alt, p.fg, 0.20), None, **common)
+    if variant == "chip":
+        return ButtonColors(p.surface, p.fg, mix(p.surface, p.fg, 0.08), mix(p.surface, p.fg, 0.16), p.border, **common)
+    if variant == "icon":
+        return ButtonColors(p.bg, p.fg, p.key_hover, p.key_pressed, None, **common)
+    return ButtonColors(p.button, p.fg, mix(p.button, p.fg, 0.08), mix(p.button, p.fg, 0.16), p.border, **common)
+
+
+def button_font_kind(variant: str) -> str:
+    """Fonte do rótulo: negrito nos botões de ação preenchidos."""
+    return "bold" if variant in _FILLED_VARIANTS else "base"
+
+
+def button_metrics(size: str = "md") -> ButtonMetrics:
+    """``md`` 44 px (barras principais e diálogos), ``compact`` 36 px (painel de chamadas, log), ``menu`` 30 px (barra de menu)."""
+    if size == "compact":
+        return ButtonMetrics(px(36), px(10), px(14), px(64), px(3), px(2))
+    if size == "menu":
+        return ButtonMetrics(px(30), px(8), px(10), px(0), px(1), px(2))
+    return ButtonMetrics(px(44), px(12), px(18), px(72), px(3), px(2))
 
 
 # ---------------------------------------------------------------- detecção do sistema
@@ -623,15 +696,12 @@ def apply(root: tk.Tk, scheme: str | None = None, ui_font: str = "system", digit
 
     dark = theme.scheme == DARK
 
-    def hover_of(color: str) -> tuple[str, str]:
-        return (mix(color, "#ffffff", 0.12), mix(color, "#ffffff", 0.22)) if dark else (mix(color, "#000000", 0.08), mix(color, "#000000", 0.16))
-
-    button("TButton", p.button, p.fg, mix(p.button, p.fg, 0.08), mix(p.button, p.fg, 0.16), p.border)
-    for name, color in (("Accent", p.accent), ("Success", p.success), ("Danger", p.danger), ("Warning", p.warning)):
-        h, pr = hover_of(color)
-        button(f"{name}.TButton", color, p.on_accent if name == "Accent" else on_color(color), h, pr, font_=f["bold"])
-    h, pr = hover_of(p.surface)
-    button("DangerSoft.TButton", p.button, p.danger_text, mix(p.button, p.danger, 0.15), mix(p.button, p.danger, 0.28), p.border)
+    for name, variant in (
+        ("TButton", "neutral"), ("Accent.TButton", "accent"), ("Success.TButton", "success"),
+        ("Danger.TButton", "danger"), ("Warning.TButton", "warning"), ("DangerSoft.TButton", "danger_soft"),
+    ):
+        bc = button_colors(variant, p)
+        button(name, bc.bg, bc.fg, bc.hover, bc.pressed, bc.border, font_=f["bold"] if variant in _FILLED_VARIANTS else None)
 
     # ---- campos
     for name in ("TEntry", "TCombobox", "TSpinbox"):

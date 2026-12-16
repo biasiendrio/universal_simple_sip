@@ -11,6 +11,7 @@ from typing import Callable
 
 from softphone.config.models import MAX_MAX_CALLS, MIN_MAX_CALLS, AudioSettings
 from softphone.ui import theme
+from softphone.ui.widgets import RoundButton
 
 THEMES = (("system", "Sistema"), ("light", "Claro"), ("dark", "Escuro"))
 FONTS = (("system", "Sistema"), ("inter", "Inter"), ("jetbrains_mono", "JetBrains Mono"), ("ubuntu_mono", "Ubuntu Mono"))
@@ -91,8 +92,8 @@ class SettingsDialog(tk.Toplevel):
         self.error.grid(row=19, column=0, columnspan=2, sticky="w", pady=(px(4), 0))
         buttons = ttk.Frame(body)
         buttons.grid(row=20, column=0, columnspan=2, sticky="e", pady=(px(16), 0))
-        ttk.Button(buttons, text="Cancelar", command=self.destroy).pack(side="left", padx=(0, px(8)))
-        ttk.Button(buttons, text="Salvar", style="Accent.TButton", command=self._save).pack(side="left")
+        RoundButton(buttons, text="Cancelar", command=self.destroy).pack(side="left", padx=(0, px(2)))
+        RoundButton(buttons, text="Salvar", style="Accent.TButton", command=self._save).pack(side="left")
         self.bind("<Escape>", lambda _e: self.destroy())
         self.bind("<Return>", lambda _e: self._save())
         theme.setup_dialog(self, master)

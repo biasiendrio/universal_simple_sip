@@ -1,6 +1,6 @@
-"""Barra de menu própria: ``Menubutton`` (Arquivo, Contas, Ferramentas) à esquerda e a logo à direita.
+"""Barra de menu própria: ``RoundMenuButton`` (Arquivo, Contas, Ferramentas) à esquerda e a logo à direita.
 
-A barra nativa do Tk não aceita imagem; esta é um ``ttk.Frame`` estilizado pelo tema. A logo é só decorativa
+A barra nativa do Tk não aceita imagem; esta é um ``ttk.Frame`` estilizado pelo tema, com ``RoundMenuButton`` (planos, arredondados). A logo é só decorativa
 (sem clique); se o arquivo faltar, a barra segue sem ela.
 """
 
@@ -12,6 +12,7 @@ from tkinter import ttk
 
 from softphone import APP_NAME
 from softphone.ui import theme, tooltip
+from softphone.ui.widgets import RoundMenuButton
 
 log = logging.getLogger(__name__)
 
@@ -44,13 +45,13 @@ class MenuBar(ttk.Frame):
 
     def __init__(self, master: tk.Misc) -> None:
         super().__init__(master, style="MenuBar.TFrame", padding=(theme.px(6), theme.px(2)))
-        self.buttons: list[ttk.Menubutton] = []
+        self.buttons: list[RoundMenuButton] = []
         self.menus: list[tk.Menu] = []
         self.logo: ttk.Label | None = None
         self._logo_image: tk.PhotoImage | None = None  # referência: sem ela o Tk descarta a imagem
 
     def add_menu(self, label: str, underline: int = 0) -> tk.Menu:
-        button = ttk.Menubutton(self, text=label, underline=underline, style="MenuBar.TMenubutton", takefocus=False)
+        button = RoundMenuButton(self, text=label, underline=underline, post=self.post)
         button.pack(side="left", padx=(0, theme.px(2)))
         menu = tk.Menu(button, tearoff=False)
         button.configure(menu=menu)
@@ -72,7 +73,7 @@ class MenuBar(ttk.Frame):
         tooltip.attach(self.logo, LOGO_TOOLTIP)
         return self.logo
 
-    def post(self, button: ttk.Menubutton | int = 0) -> None:
+    def post(self, button: RoundMenuButton | int = 0) -> None:
         """Abre o menu logo abaixo do botão (atalhos Alt+letra e F10)."""
         if isinstance(button, int):
             if not self.buttons:

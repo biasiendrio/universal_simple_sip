@@ -12,6 +12,7 @@ from typing import Callable
 
 from softphone.ui import formatting, theme, viewmodel
 from softphone.ui.viewmodel import CallItem, CallsViewModel, ButtonSpec
+from softphone.ui.widgets import ButtonRow, RoundButton
 
 _BADGES = {"Active": "● ATIVA", "Wait": "RECEBENDO", "Held": "EM ESPERA"}
 
@@ -48,7 +49,7 @@ class CallRow(ttk.Frame):
         self._actions = actions
         self._item = item
         self._variant = ""
-        self._buttons: dict[str, ttk.Button] = {}
+        self._buttons: dict[str, RoundButton] = {}
         self._signature: tuple = ()
         px = theme.px
 
@@ -67,8 +68,8 @@ class CallRow(ttk.Frame):
         self.timer.grid(row=0, column=2, sticky="e")
         self.detail = ttk.Label(body, text="")
         self.detail.grid(row=1, column=0, columnspan=3, sticky="w", pady=(px(2), 0))
-        self.buttons = ttk.Frame(body)
-        self.buttons.grid(row=2, column=0, columnspan=3, sticky="w", pady=(px(10), 0))
+        self.buttons = ButtonRow(body)  # quebra em 2 linhas quando não cabe (janela de 440 px)
+        self.buttons.grid(row=2, column=0, columnspan=3, sticky="ew", pady=(px(10), 0))
         body.columnconfigure(0, weight=1)
         self.update_item(item)
 
@@ -84,6 +85,8 @@ class CallRow(ttk.Frame):
         self.badge.configure(style=f"{variant}Badge.TLabel")
         self.timer.configure(style=f"{variant}Timer.TLabel")
         self.detail.configure(style=f"{variant}Muted.TLabel")
+        for btn in self._buttons.values():  # as quinas do botão têm a cor do cartão (que muda com o estado)
+            btn.restyle()
 
     def update_item(self, item: CallItem) -> None:
         self._item = item
@@ -119,14 +122,15 @@ class CallRow(ttk.Frame):
             btn.destroy()
         self._buttons = {}
         for spec in specs:
-            btn = ttk.Button(
+            btn = RoundButton(
                 self.buttons,
                 text=spec.label,
                 style=_button_style(spec),
+                size="compact",
                 state="normal" if spec.enabled else "disabled",
                 command=lambda a=spec.action: self._actions[a](self._item),
             )
-            btn.pack(side="left", padx=(0, theme.px(8)))
+            self.buttons.add(btn)
             self._buttons[spec.action] = btn
 
     @property

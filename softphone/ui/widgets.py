@@ -8,6 +8,7 @@ Regras de todos eles:
 * estados normal, hover, pressed, foco e desabilitado; o estado nunca é só cor (o rótulo ``text`` permanece, o foco
   tem anel e o botão ``Ligar`` desabilitado mantém o texto);
 * funcionam por teclado (Tab, Espaço, Enter, setas nas abas);
+* ``RoundButton`` / ``RoundMenuButton`` / ``ButtonRow`` substituem ``ttk.Button`` e ``ttk.Menubutton`` no app inteiro;
 * o Canvas não aparece para leitores de tela: ``text`` guarda o rótulo e cada botão pode ter uma dica (``tooltip``).
 
 Só Tk; nenhuma lógica de tela aqui (isso fica em ``viewmodel.py``).
@@ -17,6 +18,7 @@ from __future__ import annotations
 
 import tkinter as tk
 from tkinter import font as tkfont
+from tkinter import ttk
 from typing import Callable, Sequence
 
 from softphone.ui import theme, tooltip
@@ -198,6 +200,404 @@ class CanvasButton(_CanvasBase):
     def _on_key(self, _e: tk.Event) -> str:
         self.invoke()
         return "break"
+
+
+# ---------------------------------------------------------------- botões arredondados (todo o app)
+def _resolve_bg(widget: tk.Misc) -> str:
+    """Cor de fundo do pai (sobe pelos ``master``): é a cor das quinas do botão arredondado."""
+    w = widget.master
+    while w is not None:
+        try:
+            if isinstance(w, ttk.Widget):
+                style = str(w.cget("style")) or w.winfo_class()
+                color = str(ttk.Style(w).lookup(style, "background"))
+                if color:
+                    return color
+            else:
+                return str(w.cget("background"))
+        except tk.TclError:
+            pass
+        w = w.master
+    return theme.palette().bg
+
+
+class RoundButton(CanvasButton):
+    """Botão arredondado que emula a API de ``ttk.Button`` (``configure``, ``cget``, ``state``, ``instate``, ``invoke``).
+
+    ``style`` aceita os nomes de estilo ttk (``"Accent.TButton"``, ``"Success.TButton"``...) ou ``variant=`` direto
+    (``neutral``, ``accent``, ``success``, ``danger``, ``warning``, ``danger_soft``, ``menu``, ``chip``, ``icon``).
+    ``size``: ``md`` (44 px), ``compact`` (36 px) ou ``menu`` (30 px). A largura acompanha o texto medido e o canvas
+    inclui a folga do anel de foco. Desabilitado: sai da ordem do Tab, mantém o texto e usa fundo neutro."""
+
+    def __init__(
+        self, master: tk.Misc, text: str = "", command: Callable[[], object] | None = None, style: str = "TButton",
+        state: str = "normal", size: str | None = None, tooltip_text: str | None = None, takefocus: bool | None = None,
+        variant: str | None = None, underline: int = -1,
+    ) -> None:
+        super().__init__(master, text=text, command=command, width=1, height=1, tooltip_text=tooltip_text)  # type: ignore[arg-type]
+        self._style = style
+        self._variant = variant or theme.STYLE_VARIANTS.get(style, "neutral")
+        self._size = size or ("menu" if self._variant == "menu" else "md")
+        self._underline = underline
+        self._takefocus_opt = takefocus
+        self._size_listeners: list[Callable[[], None]] = []
+        self._inside = False
+        self._apply_size()
+        self.configure(background=_resolve_bg(self))
+        self.bind("<B1-Motion>", self._on_drag, add="+")
+        if state == "disabled":
+            self.configure_state("disabled")
+        else:
+            self._sync_takefocus()
+
+    # ---- API emulada de ttk.Button
+    @property
+    def variant(self) -> str:
+        return self._variant
+
+    @property
+    def size_name(self) -> str:
+        return self._size
+
+    def configure(self, cnf=None, **kw):  # type: ignore[override]
+        if cnf:
+            kw = {**cnf, **kw}
+        own = {}
+        for key in ("text", "state", "style", "command", "underline", "variant", "size"):
+            if key in kw:
+                own[key] = kw.pop(key)
+        result = super().configure(**kw) if (kw or not own) else None
+        if "style" in own:
+            self._style = str(own["style"])
+            self._variant = theme.STYLE_VARIANTS.get(self._style, "neutral")
+        if "variant" in own:
+            self._variant = str(own["variant"])
+        if "size" in own:
+            self._size = str(own["size"])
+        if "text" in own:
+            self.text = str(own["text"])
+        if "command" in own:
+            self.command = own["command"]
+        if "underline" in own:
+            self._underline = int(own["underline"])
+        if "state" in own:
+            self.configure_state(str(own["state"]))
+        if own.keys() & {"style", "variant", "size", "text", "underline"}:
+            self._apply_size()
+            self.redraw()
+        return result
+
+    config = configure
+
+    def cget(self, key: str):  # type: ignore[override]
+        if key == "text":
+            return self.text
+        if key == "state":
+            return "disabled" if self._disabled else "normal"
+        if key == "style":
+            return self._style
+        if key == "command":
+            return self.command
+        if key == "underline":
+            return self._underline
+        return super().cget(key)
+
+    def __getitem__(self, key: str):
+        return self.cget(key)
+
+    def __setitem__(self, key: str, value: object) -> None:
+        self.configure(**{key: value})
+
+    def state(self, statespec: Sequence[str] | str | None = None):
+        """Sem argumento devolve os estados atuais (``disabled``, ``active``, ``pressed``, ``focus``); com lista, aplica
+        ``disabled``/``!disabled`` e devolve o estado anterior de quem mudou."""
+        if statespec is None:
+            states = []
+            if self._disabled:
+                states.append("disabled")
+            if self._hover and not self._disabled:
+                states.append("active")
+            if self.visual_state == "pressed":
+                states.append("pressed")
+            if self._focus:
+                states.append("focus")
+            return tuple(states)
+        specs = [statespec] if isinstance(statespec, str) else list(statespec)
+        changed = []
+        for spec in specs:
+            if spec in ("disabled", "!disabled"):
+                want = spec == "disabled"
+                if want != self._disabled:
+                    changed.append("!disabled" if want else "disabled")
+                    self.configure_state("disabled" if want else "normal")
+        return tuple(changed)
+
+    def instate(self, statespec: Sequence[str] | str, callback: Callable[..., object] | None = None, *args: object):
+        specs = [statespec] if isinstance(statespec, str) else list(statespec)
+        current = set(self.state())  # type: ignore[arg-type]
+        ok = all((spec[1:] not in current) if spec.startswith("!") else (spec in current) for spec in specs)
+        if ok and callback is not None:
+            return callback(*args)
+        return ok
+
+    def invoke(self):  # type: ignore[override]
+        if not self._disabled and self.command is not None:
+            return self.command()
+        return None
+
+    # ---- estado e foco
+    @property
+    def visual_state(self) -> str:
+        if self._disabled:
+            return "disabled"
+        if self._pressed and self._inside:
+            return "pressed"
+        return "hover" if self._hover else "normal"
+
+    def _sync_takefocus(self) -> None:
+        if self._disabled or self._takefocus_opt is False or self._variant == "menu" and self._takefocus_opt is None:
+            super().configure(takefocus=0)
+        else:
+            super().configure(takefocus=1)
+
+    def configure_state(self, state: str) -> None:
+        disabled = state == "disabled"
+        if disabled != self._disabled:
+            self._disabled = disabled
+            if disabled:
+                self._hover = False
+                self._pressed = False
+                self._inside = False
+            self.redraw()
+        self._sync_takefocus()
+
+    def _on_press(self, e: tk.Event) -> None:
+        if self._disabled:
+            return
+        self._pressed = True
+        self._inside = True
+        self._hover = True
+        self.redraw()
+
+    def _on_drag(self, e: tk.Event) -> None:
+        if not self._pressed:
+            return
+        inside = 0 <= e.x < self.winfo_width() and 0 <= e.y < self.winfo_height()
+        if inside != self._inside:
+            self._inside = inside
+            self.redraw()
+
+    def _on_release(self, e: tk.Event) -> None:
+        was = self._pressed
+        self._pressed = False
+        self._inside = False
+        self.redraw()
+        if was and 0 <= e.x < self.winfo_width() and 0 <= e.y < self.winfo_height():
+            self.invoke()
+
+    # ---- tamanho e tema
+    def size_request(self) -> tuple[int, int]:
+        """(largura, altura) pedidas, em pixels de tela, já com a folga do anel."""
+        m = theme.button_metrics(self._size)
+        tw = _text_width(self, self.text, theme.font(theme.button_font_kind(self._variant)))
+        width = max(int(round(tw)) + 2 * m.pad_x, m.min_width) + 2 * m.margin
+        return width, m.height + 2 * m.margin
+
+    def add_size_listener(self, callback: Callable[[], None]) -> None:
+        self._size_listeners.append(callback)
+
+    def _apply_size(self) -> None:
+        w, h = self.size_request()
+        if (w, h) != (self.winfo_reqwidth(), self.winfo_reqheight()):
+            super().configure(width=w, height=h)
+            for cb in list(self._size_listeners):
+                cb()
+
+    def restyle(self) -> None:
+        self._theme_gen = theme.generation()
+        super().configure(background=_resolve_bg(self))
+        self._apply_size()
+        self.redraw()
+
+    # ---- desenho
+    def _paint(self, w: int, h: int) -> None:
+        p = theme.palette()
+        c = theme.button_colors(self._variant)
+        m = theme.button_metrics(self._size)
+        state = self.visual_state
+        mg = m.margin
+        if self._focus and not self._disabled:
+            round_rect(self, 0, 0, w, h, m.radius + mg, fill=c.ring)
+            round_rect(self, m.ring, m.ring, w - m.ring, h - m.ring, max(0, m.radius + mg - m.ring), fill=str(self.cget("background")))
+        if state == "disabled":
+            fill, fg, outline = c.disabled_bg, c.disabled_fg, (None if self._variant == "menu" else p.border)
+        else:
+            fill = {"pressed": c.pressed, "hover": c.hover}.get(state, c.bg)
+            fg, outline = c.fg, c.border
+        if state == "normal" and self._variant in ("menu", "icon"):
+            fill = str(self.cget("background"))  # plano: só o hover/pressed aparecem
+        round_rect(self, mg, mg, w - mg, h - mg, m.radius, fill=fill, outline=outline, width=1)
+        fnt = theme.font(theme.button_font_kind(self._variant))
+        cx, cy = w / 2, h / 2
+        self.create_text(cx, cy, text=self.text, font=fnt, fill=fg, anchor="center", tags=(_PAINT,))
+        if 0 <= self._underline < len(self.text):
+            self._paint_underline(cx, cy, fnt, fg)
+
+    def _paint_underline(self, cx: float, cy: float, fnt: str, fg: str) -> None:
+        try:
+            f = tkfont.nametofont(fnt, root=self)
+            total = float(f.measure(self.text))
+            left = cx - total / 2 + f.measure(self.text[: self._underline])
+            right = left + f.measure(self.text[self._underline])
+            y = cy - f.metrics("linespace") / 2 + f.metrics("ascent") + theme.px(2)
+        except tk.TclError:
+            return
+        self.create_line(left, y, right, y, fill=fg, width=max(1, theme.px(1)), tags=(_PAINT,))
+
+
+class RoundMenuButton(RoundButton):
+    """Botão plano da barra de menu: abre ``menu`` (um ``tk.Menu``) abaixo de si; fora da ordem do Tab (Alt+letra e F10
+    continuam, via ``MenuBar.post``)."""
+
+    def __init__(
+        self, master: tk.Misc, text: str = "", menu: tk.Menu | None = None, underline: int = -1,
+        post: Callable[[RoundButton], None] | None = None, tooltip_text: str | None = None,
+    ) -> None:
+        self._menu = menu
+        self._post = post
+        super().__init__(master, text=text, command=self._open, variant="menu", size="menu", underline=underline,
+                         tooltip_text=tooltip_text, takefocus=False)
+
+    def configure(self, cnf=None, **kw):  # type: ignore[override]
+        if cnf:
+            kw = {**cnf, **kw}
+        if "menu" in kw:
+            self._menu = kw.pop("menu")
+        return super().configure(**kw) if kw else None
+
+    config = configure
+
+    def cget(self, key: str):  # type: ignore[override]
+        return self._menu if key == "menu" else super().cget(key)
+
+    def _open(self) -> None:
+        if self._post is not None:
+            self._post(self)
+        elif self._menu is not None:
+            try:
+                self._menu.tk_popup(self.winfo_rootx(), self.winfo_rooty() + self.winfo_height())
+            except tk.TclError:
+                pass
+            finally:
+                self._menu.grab_release()
+
+
+class ButtonRow(ttk.Frame):
+    """Linha de botões que quebra em mais linhas quando não cabe (sem encurtar textos).
+
+    Os botões são filhos da própria ``ButtonRow`` e entram por ``add(btn, align="left"|"right")``; os de ``right``
+    ficam na borda direita da última linha em que cabem. Usa ``place``, então o pedido de largura é mínimo (a janela
+    não é alargada por causa dos botões) e a altura acompanha o número de linhas."""
+
+    def __init__(self, master: tk.Misc, *, gap: int | None = None, row_gap: int | None = None, style: str | None = None) -> None:
+        super().__init__(master, **({"style": style} if style else {}))
+        self._gap = gap if gap is not None else theme.px(2)
+        self._row_gap = row_gap if row_gap is not None else theme.px(2)
+        self._items: list[tuple[RoundButton, str]] = []
+        self._signature: tuple | None = None
+        self._job: str | None = None
+        self._dead = False
+        self.configure(width=1, height=1)
+        self.bind("<Configure>", lambda _e: self.layout(), add="+")
+        self.bind("<<ThemeChanged>>", lambda _e: self.schedule(), add="+")
+        self.bind("<Destroy>", self._on_destroy, add="+")
+
+    def _on_destroy(self, e: tk.Event) -> None:
+        if e.widget is self:
+            self._dead = True
+
+    @property
+    def lines(self) -> int:
+        """Quantas linhas o último layout usou."""
+        return self._lines if hasattr(self, "_lines") else 1
+
+    def add(self, button: RoundButton, align: str = "left") -> RoundButton:
+        self._items.append((button, align))
+        button.add_size_listener(self.schedule)
+        button.bind("<Destroy>", lambda e, b=button: self._drop(b) if e.widget is b else None, add="+")
+        self.layout()
+        return button
+
+    def destroy(self) -> None:
+        self._dead = True
+        if self._job is not None:
+            try:
+                self.after_cancel(self._job)
+            except tk.TclError:
+                pass
+            self._job = None
+        super().destroy()
+
+    def _drop(self, button: RoundButton) -> None:
+        self._items = [(b, a) for b, a in self._items if b is not button]
+        self._signature = None
+        self.schedule()
+
+    def schedule(self) -> None:
+        if self._job is None and not self._dead:
+            try:
+                self._job = self.after_idle(self._run_job)
+            except tk.TclError:
+                self._job = None
+
+    def _run_job(self) -> None:
+        self._job = None
+        self._signature = None
+        self.layout()
+
+    def layout(self) -> None:
+        try:
+            items = [(b, a) for b, a in self._items if b.winfo_exists()]
+            if not items:
+                return
+            width = self.winfo_width()
+            ordered = [it for it in items if it[1] != "right"] + [it for it in items if it[1] == "right"]
+            sizes = {id(b): b.size_request() for b, _ in ordered}
+            lines: list[list[tuple[RoundButton, str]]] = [[]]
+            used = 0
+            for b, a in ordered:
+                bw = sizes[id(b)][0]
+                need = bw + (self._gap if lines[-1] else 0)
+                if lines[-1] and width > 1 and used + need > width:
+                    lines.append([])
+                    used, need = 0, bw
+                lines[-1].append((b, a))
+                used += need
+            row_h = max(sizes[id(b)][1] for b, _ in ordered)
+            placements = []
+            for i, line in enumerate(lines):
+                y = i * (row_h + self._row_gap)
+                x = 0
+                for b, a in line:
+                    if a != "right":
+                        placements.append((b, x, y))
+                        x += sizes[id(b)][0] + self._gap
+                right = [(b, a) for b, a in line if a == "right"]
+                x = max(x, width - sum(sizes[id(b)][0] for b, _ in right) - self._gap * (len(right) - 1)) if width > 1 else x
+                for b, _a in right:
+                    placements.append((b, x, y))
+                    x += sizes[id(b)][0] + self._gap
+            total_h = len(lines) * row_h + (len(lines) - 1) * self._row_gap
+            signature = (tuple((id(b), x, y, sizes[id(b)]) for b, x, y in placements), total_h)
+            self._lines = len(lines)
+            if signature == self._signature:
+                return
+            self._signature = signature
+            for b, x, y in placements:
+                b.place(x=x, y=y, width=sizes[id(b)][0], height=sizes[id(b)][1])
+            self.configure(height=total_h)
+        except tk.TclError:
+            pass
 
 
 # ---------------------------------------------------------------- teclas

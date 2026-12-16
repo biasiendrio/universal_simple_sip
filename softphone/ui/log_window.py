@@ -8,6 +8,7 @@ from tkinter import filedialog, messagebox, ttk
 
 from softphone.core.events import LogLine
 from softphone.ui import theme
+from softphone.ui.widgets import RoundButton
 
 MAX_LINES = 2000
 
@@ -25,9 +26,9 @@ class LogWindow(tk.Toplevel):
         top = ttk.Frame(self, padding=(px(16), px(12), px(16), px(10)))
         top.pack(fill="x")
         ttk.Checkbutton(top, text="Ativar trace", variable=self.trace_on, command=self._toggle).pack(side="left")
-        ttk.Button(top, text="Salvar como...", command=self._save).pack(side="right")
-        ttk.Button(top, text="Abrir pasta de logs", command=self._open_folder).pack(side="right", padx=px(8))
-        ttk.Button(top, text="Limpar tela", command=self.clear).pack(side="right")
+        RoundButton(top, text="Salvar como...", size="compact", command=self._save).pack(side="right")
+        RoundButton(top, text="Abrir pasta de logs", size="compact", command=self._open_folder).pack(side="right", padx=px(2))
+        RoundButton(top, text="Limpar tela", size="compact", command=self.clear).pack(side="right")
 
         frame = ttk.Frame(self)
         frame.pack(fill="both", expand=True, padx=px(16), pady=(0, px(16)))

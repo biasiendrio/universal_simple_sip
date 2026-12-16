@@ -9,6 +9,7 @@ from tkinter import ttk
 from softphone.config.models import Account, validate_account
 from softphone.core.api import AccountError
 from softphone.ui import formatting, theme
+from softphone.ui.widgets import RoundButton
 
 
 class AccountDialog(tk.Toplevel):
@@ -104,8 +105,8 @@ class AccountDialog(tk.Toplevel):
         self.error.grid(row=row, column=0, columnspan=3, sticky="w", pady=(px(4), 0))
         buttons = ttk.Frame(body)
         buttons.grid(row=row + 1, column=0, columnspan=3, sticky="e", pady=(px(16), 0))
-        ttk.Button(buttons, text="Cancelar", command=self.destroy).pack(side="left", padx=(0, px(8)))
-        ttk.Button(buttons, text="Salvar", style="Accent.TButton", command=self._save).pack(side="left")
+        RoundButton(buttons, text="Cancelar", command=self.destroy).pack(side="left", padx=(0, px(2)))
+        RoundButton(buttons, text="Salvar", style="Accent.TButton", command=self._save).pack(side="left")
         self.bind("<Escape>", lambda _e: self.destroy())
         self.bind("<Return>", lambda _e: self._save())
         theme.setup_dialog(self, master)
