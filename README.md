@@ -49,7 +49,7 @@ O Windows pode mostrar o aviso do SmartScreen e do firewall (o app usa UDP): é 
 
 ### macOS
 
-Baixe o `UniversalSimpleSIP.dmg` na página de [Releases](../../releases), abra e arraste o app para **Aplicativos**.
+O `.dmg` não é publicado nas [Releases](../../releases): gere-o num Mac (abaixo). Depois de gerado, abra-o e arraste o app para **Aplicativos**.
 Como o app não é assinado pela Apple, na primeira abertura use **clique direito > Abrir** (ou, no Terminal,
 `xattr -cr /Applications/UniversalSimpleSIP.app`). O macOS vai pedir permissão para o microfone: aceite.
 

@@ -1,5 +1,6 @@
 name: build
 # Gera o .exe (Windows) e o .deb (Ubuntu). Rode em Actions > build > Run workflow, ou crie uma tag v*.
+# O .dmg (macOS) não é gerado aqui: o runner macOS demora e falha por falta de máquina; gere num Mac com packaging/build_mac.sh.
 on:
   workflow_dispatch:
     inputs:
@@ -7,7 +8,7 @@ on:
         description: "Plataforma a gerar"
         type: choice
         default: all
-        options: [all, windows, linux, macos]
+        options: [all, windows, linux]
   push:
     tags: ["v*"]
 
@@ -38,25 +39,11 @@ jobs:
           name: softphone-sip-deb
           path: dist/*.deb
 
-  macos-dmg:
-    if: github.event_name != 'workflow_dispatch' || inputs.platform == 'all' || inputs.platform == 'macos'
-    runs-on: macos-latest   # Apple Silicon (arm64); o .dmg serve para Macs com chip M
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"   # build do python.org, com Tk 8.6
-      - run: bash packaging/build_mac.sh
-      - uses: actions/upload-artifact@v4
-        with:
-          name: UniversalSimpleSIP-macos
-          path: dist/UniversalSimpleSIP.dmg
-
   release:
     # Só em tag v*: junta os binários dos jobs que deram certo e cria um RASCUNHO de Release (você revisa e publica).
-    # Roda mesmo se um job falhar (por exemplo o macOS sem máquina disponível), desde que haja ao menos um binário.
-    if: ${{ always() && startsWith(github.ref, 'refs/tags/v') && (needs.windows-exe.result == 'success' || needs.linux-deb.result == 'success' || needs.macos-dmg.result == 'success') }}
-    needs: [windows-exe, linux-deb, macos-dmg]
+    # Roda mesmo se um dos jobs falhar, desde que haja ao menos um binário.
+    if: ${{ always() && startsWith(github.ref, 'refs/tags/v') && (needs.windows-exe.result == 'success' || needs.linux-deb.result == 'success') }}
+    needs: [windows-exe, linux-deb]
     runs-on: ubuntu-latest
     permissions:
       contents: write
