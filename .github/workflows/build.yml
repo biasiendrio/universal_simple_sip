@@ -2,11 +2,18 @@ name: build
 # Gera o .exe (Windows) e o .deb (Ubuntu). Rode em Actions > build > Run workflow, ou crie uma tag v*.
 on:
   workflow_dispatch:
+    inputs:
+      platform:
+        description: "Plataforma a gerar"
+        type: choice
+        default: all
+        options: [all, windows, linux, macos]
   push:
     tags: ["v*"]
 
 jobs:
   windows-exe:
+    if: github.event_name != 'workflow_dispatch' || inputs.platform == 'all' || inputs.platform == 'windows'
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -21,6 +28,7 @@ jobs:
           path: dist/UniversalSimpleSIP.exe
 
   linux-deb:
+    if: github.event_name != 'workflow_dispatch' || inputs.platform == 'all' || inputs.platform == 'linux'
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
@@ -31,7 +39,8 @@ jobs:
           path: dist/*.deb
 
   macos-dmg:
-    runs-on: macos-14   # Apple Silicon (arm64); o .dmg serve para Macs com chip M
+    if: github.event_name != 'workflow_dispatch' || inputs.platform == 'all' || inputs.platform == 'macos'
+    runs-on: macos-latest   # Apple Silicon (arm64); o .dmg serve para Macs com chip M
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
