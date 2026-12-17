@@ -122,7 +122,7 @@ class ContactsView(ttk.Frame):
         bar.add(RoundButton(bar, text="Ligar", style="Success.TButton", command=self._call_selected))
         bar.add(RoundButton(bar, text="Novo", style="Accent.TButton", command=self._add))
         bar.add(RoundButton(bar, text="Editar", command=self._edit))
-        self.copy_button = bar.add(RoundButton(bar, text="Copiar número", command=self._copy_number, state="disabled"))
+        self.copy_button = bar.add(RoundButton(bar, text="Copiar", command=self._copy_number, state="disabled", tooltip_text="Copiar número"))
         bar.add(RoundButton(bar, text="Excluir", style="DangerSoft.TButton", command=self._delete), "right")
         self.tree.bind("<Double-1>", lambda _e: self._call_selected())
         self.tree.bind("<Return>", lambda _e: self._call_selected())

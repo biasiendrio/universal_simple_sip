@@ -61,11 +61,11 @@ class HistoryView(ttk.Frame):
         self.tree.pack(side="left", fill="both", expand=True)
         theme.setup_tree(self.tree)  # inclui a tag "missed" (texto vermelho; o tipo também diz "Perdida")
 
-        bar = ButtonRow(self)  # quebra em 2 linhas quando não cabe (janela de 440 px)
+        bar = ButtonRow(self)  # textos curtos para caber em 1 linha na janela de 440 px; se não couber, quebra
         bar.pack(fill="x")
         bar.add(RoundButton(bar, text="Ligar", style="Success.TButton", command=self._call_selected))
-        bar.add(RoundButton(bar, text="Adicionar contato...", command=self._add_contact))
-        self.copy_button = bar.add(RoundButton(bar, text="Copiar número", command=self._copy_number, state="disabled"))
+        bar.add(RoundButton(bar, text="Novo contato", command=self._add_contact, tooltip_text="Adicionar contato com este número"))
+        self.copy_button = bar.add(RoundButton(bar, text="Copiar", command=self._copy_number, state="disabled", tooltip_text="Copiar número"))
         bar.add(RoundButton(bar, text="Apagar", style="DangerSoft.TButton", command=self._delete), "right")
 
         self._menu = tk.Menu(self, tearoff=False)
