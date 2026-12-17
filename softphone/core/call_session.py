@@ -21,7 +21,7 @@ from typing import Any
 
 from softphone.audio.base import AudioBackend
 from softphone.config.models import AppSettings, AudioSettings
-from softphone.core.events import AudioFailure, AudioLevels, DtmfReceived
+from softphone.core.events import AudioFailure, AudioLevels, DtmfReceived, TransferFailed
 from softphone.core.media import MODE_ATTACHED, MODE_DETACHED, MODE_RECVONLY, MediaStream
 from softphone.core.rtp_ports import PortExhausted, RtpPortAllocator
 from softphone.core.scheduler import Scheduler, SipTimers, Timer
@@ -40,7 +40,14 @@ from softphone.domain.sdp import (
     parse_sdp,
 )
 from softphone.domain.sip_message import SipMessage, new_branch, new_call_id, new_tag
-from softphone.domain.sip_uri import SipUri, SipUriError, format_uri, parse_name_addr, parse_uri, user_part_for_dial
+from softphone.domain.transfer import (
+    TransferTargetError,
+    is_refer_event,
+    normalize_refer_target,
+    parse_sipfrag,
+    parse_subscription_state,
+)
+from softphone.domain.sip_uri import SipUri, SipUriError, dial_uri, format_uri, parse_name_addr, parse_uri, user_part_for_dial
 
 __all__ = ["CallSession", "CallEnv", "ACTIVE_STATES"]
 
@@ -127,6 +134,11 @@ class CallSession:
         self._retx200: dict[int, dict] = {}
         self._timers: list[Timer] = []
         self._bye_tx = None
+        # transferência cega (REFER)
+        self.transfer_state = ""  # "", "REQUESTED", "ACCEPTED"
+        self.transfer_target = ""
+        self.transfer_detail = ""
+        self._xfer: dict | None = None
         self._done = False  # _finish já rodou (a FSM pode chegar a ENDED um instante antes)
 
     # ================================================================== utilidades
@@ -231,10 +243,7 @@ class CallSession:
         ep, acct = self.ep, self.runtime.account
         self.remote_number = user_part_for_dial(number)
         user = self.remote_number
-        if "@" in user:
-            to_uri = user if user.lower().startswith("sip:") else f"sip:{user}"
-        else:
-            to_uri = format_uri(SipUri(user=user, host=ep.domain))
+        to_uri = dial_uri(user, ep.domain)
         self.remote_uri = to_uri
         if ep.server_addr is None:
             try:
@@ -569,7 +578,9 @@ class CallSession:
             self._on_reinvite(req, st)
         elif m == "OPTIONS":
             st.respond(build_response(req, 200, extra=[("Allow", ALLOW)], user_agent=self.env.user_agent))
-        elif m in ("INFO", "NOTIFY", "MESSAGE"):
+        elif m == "NOTIFY":
+            self._on_notify(req, st)
+        elif m in ("INFO", "MESSAGE"):
             st.respond(build_response(req, 200, user_agent=self.env.user_agent))
         else:
             st.respond(build_response(req, 405, extra=[("Allow", ALLOW)], user_agent=self.env.user_agent))
@@ -596,8 +607,12 @@ class CallSession:
     def _on_bye(self, req: SipMessage, st: Any) -> None:
         st.respond(build_response(req, 200, user_agent=self.env.user_agent))
         if self.state in (S.CONNECTED, S.HELD, S.ANSWERING):
+            transferred = self.transfer_state == "ACCEPTED"
             self._fsm(E.BYE_RECEIVED)
-            self._finish(EndReason.REMOTE_HANGUP, None, "Encerrada pelo outro lado")
+            if transferred:
+                self._finish(EndReason.TRANSFERRED, None, "Transferida")
+            else:
+                self._finish(EndReason.REMOTE_HANGUP, None, "Encerrada pelo outro lado")
         elif self.state is S.TERMINATING:  # BYE cruzado
             er, code, text = self._pending_end or (EndReason.LOCAL_HANGUP, None, "")
             self._finish(er, code, text)
@@ -674,13 +689,16 @@ class CallSession:
                 self._ev("CANCEL adiado até a primeira resposta provisória")
             self._changed()
         elif s in (S.CONNECTED, S.HELD, S.ANSWERING):
-            for cseq in list(self._retx200):
-                self._stop_200_retx(cseq)
-            self._pending_end = (EndReason.LOCAL_HANGUP, None, "Encerrada")
-            self._fsm(E.HANGUP)
-            self._send_bye()
-            self._changed()
+            self._end_with_bye(EndReason.LOCAL_HANGUP, "Encerrada")
         # TERMINATING / CANCELLING / ENDED: nada a fazer
+
+    def _end_with_bye(self, reason: EndReason, text: str) -> None:
+        for cseq in list(self._retx200):
+            self._stop_200_retx(cseq)
+        self._pending_end = (reason, None, text)
+        self._fsm(E.HANGUP)
+        self._send_bye()
+        self._changed()
 
     def _send_bye(self, fire_and_forget: bool = False) -> None:
         msg, addr = self._build_in_dialog("BYE")
@@ -716,7 +734,9 @@ class CallSession:
         self._changed()
 
     def set_hold(self, on: bool) -> bool:
-        """Espera local. Devolve False se o estado não permite."""
+        """Espera local. Devolve False se o estado não permite (ou há transferência em andamento)."""
+        if self.transfer_state:
+            return False
         if on:
             if self.state is S.HELD:
                 return True
@@ -732,6 +752,129 @@ class CallSession:
         self._changed()
         self._request_sdp_update()
         return True
+
+    # ---------------------------------------------------------------- transferência cega (RFC 3515)
+    def _xfer_fail(self, target: str, code: int | None, reason: str) -> None:
+        self.env.emit(TransferFailed(call_id=self.call_id, target=target, code=code, reason=reason,
+                                     account_id=self.account_id))
+
+    def transfer(self, target: str) -> bool:
+        """REFER cego. Só em CONNECTED/HELD. Falhas viram ``TransferFailed``; a chamada continua."""
+        shown = target if isinstance(target, str) else ""
+        if self.state not in (S.CONNECTED, S.HELD):
+            self._xfer_fail(shown, None, "A chamada não está conectada")
+            return False
+        if self._xfer is not None:
+            self._xfer_fail(shown, None, "Já há uma transferência em andamento")
+            return False
+        if self._reinv is not None:
+            self._xfer_fail(shown, None, "Aguarde a conclusão da espera/retomada")
+            return False
+        try:
+            uri = normalize_refer_target(target, self.ep.domain)
+        except TransferTargetError as exc:
+            self._xfer_fail(shown, None, str(exc))
+            return False
+        msg, addr = self._build_in_dialog("REFER", extra=[
+            ("Refer-To", f"<{uri}>"), ("Referred-By", f"<{self.ep.aor}>"), ("Contact", f"<{self.ep.contact_uri}>")])
+        if addr is None:
+            self._xfer_fail(uri, None, "Sem rota para o outro lado")
+            return False
+        ctx: dict = {"target": uri, "msg": msg, "addr": addr, "tx": None, "silence": None}
+        self._xfer = ctx
+        self.transfer_state, self.transfer_target, self.transfer_detail = "REQUESTED", uri, ""
+        self._ev(f"REFER enviado para {uri}")
+        ctx["tx"] = self.layer.send_request(msg, addr, lambda r: self._on_refer_response(r, ctx),
+                                            lambda: self._on_refer_timeout(ctx))
+        self._changed()
+        return True
+
+    def _xfer_clear(self, keep_target: bool = False) -> None:
+        ctx = self._xfer
+        self._xfer = None
+        if ctx is not None:
+            for key in ("silence",):
+                t = ctx.get(key)
+                if t is not None:
+                    t.cancel()
+            tx = ctx.get("tx")
+            if tx is not None:
+                try:
+                    tx.cancel()
+                except Exception:
+                    pass
+        self.transfer_state = ""
+        self.transfer_detail = ""
+        if not keep_target:
+            self.transfer_target = ""
+
+    def _xfer_failed(self, ctx: dict, code: int | None, reason: str) -> None:
+        if self._xfer is not ctx:
+            return
+        self._xfer_clear()
+        self._ev(f"transferência falhou: {code or '-'} {reason}")
+        self._xfer_fail(ctx["target"], code, reason)
+        self._changed()
+
+    def _arm_silence(self, ctx: dict) -> None:
+        old = ctx.get("silence")
+        if old is not None:
+            old.cancel()
+        ctx["silence"] = self._later(64 * self.env.timers.t1, lambda: self._on_xfer_silence(ctx), "refer-silence")
+
+    def _on_xfer_silence(self, ctx: dict) -> None:
+        if self._xfer is ctx and self.state in (S.CONNECTED, S.HELD):
+            self._xfer_failed(ctx, None, "Sem confirmação da transferência")
+
+    def _on_refer_timeout(self, ctx: dict) -> None:
+        if self._xfer is ctx and self.transfer_state == "REQUESTED":
+            self._xfer_failed(ctx, None, "Sem resposta do servidor ao REFER")
+
+    def _on_refer_response(self, resp: SipMessage, ctx: dict) -> None:
+        if self._xfer is not ctx or self.state is S.ENDED:
+            return
+        code = resp.status
+        if code < 200:
+            return
+        if code < 300:
+            if self.transfer_state == "REQUESTED":
+                self.transfer_state = "ACCEPTED"
+                self._arm_silence(ctx)
+                self._changed()
+            return
+        if code in (401, 407):
+            if self._resend_with_auth(ctx["msg"], resp, ctx["addr"], lambda r: self._on_refer_response(r, ctx),
+                                      lambda: self._on_refer_timeout(ctx)):
+                return
+            self._xfer_failed(ctx, code, "credenciais inválidas")
+            return
+        self._xfer_failed(ctx, code, f"{code} {resp.reason}".strip())
+
+    def _on_notify(self, req: SipMessage, st: Any) -> None:
+        st.respond(build_response(req, 200, user_agent=self.env.user_agent))
+        ctx = self._xfer
+        if ctx is None or self.state not in (S.CONNECTED, S.HELD) or not is_refer_event(req.get("Event")):
+            return
+        sub, _ = parse_subscription_state(req.get("Subscription-State") or "active")
+        frag = parse_sipfrag(req.body) if req.body else None
+        if self.transfer_state == "REQUESTED":  # NOTIFY antes do 2xx do REFER: vale como aceitação
+            self.transfer_state = "ACCEPTED"
+        if frag is not None:
+            fcode, ftext = frag
+            if 200 <= fcode < 300:
+                self._ev(f"transferência concluída ({fcode} {ftext})")
+                self._xfer_clear(keep_target=True)
+                self._end_with_bye(EndReason.TRANSFERRED, "Transferida")
+                return
+            if fcode >= 300:
+                self._xfer_failed(ctx, fcode, f"{fcode} {ftext}".strip())
+                return
+            self.transfer_detail = f"{fcode} {ftext}".strip()
+        if sub == "terminated":
+            self._xfer_failed(ctx, frag[0] if frag else None, "Transferência encerrada sem resultado")
+            return
+        self._arm_silence(ctx)
+        self._changed()
 
     def send_dtmf(self, digit: str) -> bool:
         if self.state is not S.CONNECTED or self.media is None:
@@ -910,6 +1053,8 @@ class CallSession:
             self.layer.send_request(new, addr, on_response, on_timeout)
             if self._reinv is not None and self._reinv.get("msg") is orig:
                 self._reinv["msg"] = new
+            if self._xfer is not None and self._xfer.get("msg") is orig:
+                self._xfer["msg"] = new
         return True
 
     # ================================================================== fim
@@ -933,6 +1078,7 @@ class CallSession:
                 except Exception:
                     pass
         self._reinv = None
+        self._xfer_clear(keep_target=reason is EndReason.TRANSFERRED)
         self._close_media()
         self.runtime.remove_dialog(self.sip_call_id, self)
         self._ev(f"ENDED {reason.value}" + (f" ({code})" if code else "") + (f" {text}" if text else ""))

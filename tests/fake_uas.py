@@ -147,7 +147,8 @@ class FakeCall:
         return info
 
     # ------------------------------------------------------------ envio em diálogo
-    def _send_in_dialog(self, method: str, body: bytes = b"") -> SipMessage:
+    def _send_in_dialog(self, method: str, body: bytes = b"", extra: tuple = (),
+                        content_type: str = "application/sdp") -> SipMessage:
         s = self.server
         self.cseq += 1
         m = SipMessage(method=method, uri=self.remote_target or f"sip:x@{self.peer[0]}:{self.peer[1]}")
@@ -158,11 +159,20 @@ class FakeCall:
         m.add("Call-ID", self.sip_call_id)
         m.add("CSeq", f"{self.cseq} {method}")
         m.add("Contact", f"<sip:srv@127.0.0.1:{s.addr[1]}>")
+        for k, v in extra:
+            m.add(k, v)
         if body:
-            m.add("Content-Type", "application/sdp")
+            m.add("Content-Type", content_type)
             m.body = body
         s._send(m, self.peer)
         return m
+
+    def notify_refer(self, status_line: str | None = "SIP/2.0 200 OK", state: str = "active",
+                     event: str = "refer") -> SipMessage:
+        """NOTIFY de ``Event: refer`` (RFC 3515) com ``message/sipfrag``. ``status_line=None`` envia sem corpo."""
+        body = (status_line + "\r\n").encode() if status_line else b""
+        return self._send_in_dialog("NOTIFY", body, extra=(("Event", event), ("Subscription-State", state)),
+                                    content_type="message/sipfrag;version=2.0")
 
     def bye(self) -> None:
         self.state = "ended"
@@ -276,6 +286,9 @@ class FakeSipServer:
         self._reject_reinvite: deque[int] = deque()
         self._491_once = False
         self.challenge_invites = 0
+        self.refer_response: int = 202            # status devolvido ao REFER (0 = não responde)
+        self.refer_challenge = 0                  # quantos REFER sem credencial recebem 401/407
+        self.refers: list[SipMessage] = []        # REFER recebidos (inclui os reenviados com credencial)
         self._seen: dict[tuple[str, str], SipMessage | None] = {}
         self._lock = threading.RLock()
         self._stop = threading.Event()
@@ -445,8 +458,29 @@ class FakeSipServer:
                 c.state = "ended"
         elif meth == "CANCEL":
             self._on_cancel(m, addr)
+        elif meth == "REFER":
+            self._on_refer(m, addr)
         else:
             self._reply(m, addr, self._resp(m, 405))
+
+    def _on_refer(self, m: SipMessage, addr: tuple[str, int]) -> None:
+        c = self.calls.get(m.call_id)
+        with self._lock:
+            self.refers.append(m)
+        if c is None:
+            self._reply(m, addr, self._resp(m, 481))
+            return
+        hdr = "Proxy-Authorization" if self.proxy_auth else "Authorization"
+        if self.refer_challenge > 0 and not m.get(hdr):
+            self.refer_challenge -= 1
+            self._challenge(m, addr)
+            return
+        if self.refer_challenge >= 0 and m.get(hdr) and self.users and not self._check_auth(m):
+            self._challenge(m, addr)
+            return
+        if not self.refer_response:
+            return  # sem resposta: o cliente deve estourar o timer F
+        self._reply(m, addr, self._resp(m, self.refer_response, tag=c.local_tag))
 
     def _reply(self, req: SipMessage, addr: tuple[str, int], resp: SipMessage) -> None:
         self._seen[(req.branch, req.method)] = resp

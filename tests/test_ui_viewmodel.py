@@ -42,15 +42,15 @@ class ButtonStatesTest(unittest.TestCase):
         self.assertTrue(all(b.enabled for b in bs))
 
     def test_connected_active_vs_not(self):
-        self.assertEqual(acts(self.item(S.CONNECTED, is_active=True)), [(vm.MUTE, True), (vm.HOLD, True), (vm.HANGUP, True)])
-        self.assertEqual(acts(self.item(S.CONNECTED, is_active=False)), [(vm.MUTE, False), (vm.HOLD, False), (vm.HANGUP, True)])
+        self.assertEqual(acts(self.item(S.CONNECTED, is_active=True)), [(vm.MUTE, True), (vm.HOLD, True), (vm.TRANSFER, True), (vm.HANGUP, True)])
+        self.assertEqual(acts(self.item(S.CONNECTED, is_active=False)), [(vm.MUTE, False), (vm.HOLD, False), (vm.TRANSFER, False), (vm.HANGUP, True)])
 
     def test_mute_label_toggles(self):
         self.assertEqual(vm.button_states(self.item(S.CONNECTED, is_active=True, muted=False))[0].label, "Mudo")
         self.assertEqual(vm.button_states(self.item(S.CONNECTED, is_active=True, muted=True))[0].label, "Ativar som")
 
     def test_held(self):
-        self.assertEqual(acts(self.item(S.HELD)), [(vm.RESUME, True), (vm.HANGUP, True)])
+        self.assertEqual(acts(self.item(S.HELD)), [(vm.RESUME, True), (vm.TRANSFER, True), (vm.HANGUP, True)])
         b = vm.button_states(self.item(S.HELD, attention=True))[0]
         self.assertTrue(b.emphasized)
         b = vm.button_states(self.item(S.HELD, resume_blocked=True))[0]

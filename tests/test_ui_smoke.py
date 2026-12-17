@@ -70,12 +70,12 @@ class UiSmokeTest(unittest.TestCase):
         rows = self.rows()
         self.assertEqual(len(rows), 1)
         actions = dict(rows[0].button_actions)
-        self.assertEqual(set(actions), {"mute", "hold", "hangup"})
+        self.assertEqual(set(actions), {"mute", "hold", "transfer", "hangup"})
         self.assertTrue(all(actions.values()))
         rows[0].invoke("hold")
         self.pump(lambda: self.app.calls_vm.rows and self.app.calls_vm.rows[0].state is CallState.HELD)
         self.assertTrue(self.app.calls_vm.rows[0].attention)  # sem ativa: "Retomar" destacado
-        self.assertEqual([a for a, _ in self.rows()[0].button_actions], ["resume", "hangup"])
+        self.assertEqual([a for a, _ in self.rows()[0].button_actions], ["resume", "transfer", "hangup"])
         self.rows()[0].invoke("hangup")
         self.pump(lambda: len(self.app.calls_vm) == 0)
 

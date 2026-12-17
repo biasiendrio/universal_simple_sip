@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 from urllib.parse import quote, unquote
 
 __all__ = ["SipUri", "NameAddr", "SipUriError", "parse_uri", "parse_name_addr", "parse_name_addr_list",
-           "format_uri", "user_part_for_dial", "split_top_level"]
+           "format_uri", "user_part_for_dial", "dial_uri", "split_top_level"]
 
 
 class SipUriError(ValueError):
@@ -244,3 +244,13 @@ def user_part_for_dial(number: str) -> str:
         return raw
     cleaned = re.sub(r"[\s\-()._]", "", raw)
     return cleaned if cleaned else raw
+
+
+def dial_uri(user: str, domain: str) -> str:
+    """URI de destino a partir do texto já normalizado por ``user_part_for_dial``.
+
+    Com ``@`` (ou ``sip:``) o endereço é usado como veio; senão monta ``sip:user@domain``.
+    """
+    if "@" in user:
+        return user if user.lower().startswith("sip:") else f"sip:{user}"
+    return format_uri(SipUri(user=user, host=domain))

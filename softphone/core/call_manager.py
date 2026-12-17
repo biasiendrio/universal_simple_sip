@@ -23,6 +23,7 @@ from softphone.core.events import (
     HistoryChanged,
     IncomingCall,
     LogLine,
+    TransferFailed,
 )
 from softphone.core.media import MODE_ATTACHED, MODE_DETACHED, MODE_RECVONLY
 from softphone.core.transactions import build_response
@@ -98,6 +99,8 @@ class CallManager:
             end_reason=s.end_reason, code=s.code, reason=s.reason, muted=s.muted,
             on_hold=s.state is S.HELD, remote_hold=s.remote_hold, is_active=self._is_active(s),
             early_media=s.early_media, account_label=s.runtime.label, sip_call_id=s.sip_call_id,
+            transfer_state=s.transfer_state, transfer_target=s.transfer_target,
+            transfer_detail=s.transfer_detail,
         )
 
     def _emit_state(self, s: CallSession) -> None:
@@ -370,15 +373,28 @@ class CallManager:
         if s.state is not S.CONNECTED:
             self._ev(f"espera ignorada em {s.state.value}", s.account_id, call_id)
             return
-        s.set_hold(True)
+        if not s.set_hold(True):
+            self._ev("espera ignorada (transferência em andamento)", s.account_id, call_id)
+            return
         if self.current == call_id:
             self.current = None
+        self._refresh()
+
+    def transfer(self, call_id: str, target: str) -> None:
+        s = self.sessions.get(call_id)
+        if s is None or s.is_ended:
+            self._emit(TransferFailed(call_id=call_id, target=str(target or ""), reason="Chamada inexistente"))
+            return
+        s.transfer(target)
         self._refresh()
 
     def switch_to(self, call_id: str) -> None:
         t = self.sessions.get(call_id)
         if t is None or t.state is not S.HELD:
             self._ev("retomada ignorada: a chamada não está em espera", call_id=call_id)
+            return
+        if t.transfer_state:
+            self._ev("retomada ignorada: transferência em andamento", t.account_id, call_id)
             return
         cur = self._current_session()
         if cur is not None and cur is not t:

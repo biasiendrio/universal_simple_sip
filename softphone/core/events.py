@@ -51,6 +51,20 @@ class CallStateChanged:
     early_media: bool = False
     account_label: str = ""
     sip_call_id: str = ""
+    transfer_state: str = ""  # "", "REQUESTED" (REFER enviado) ou "ACCEPTED" (2xx recebido)
+    transfer_target: str = ""
+    transfer_detail: str = ""  # último estado informado pelo destino (ex.: "180 Ringing")
+
+
+@dataclass(frozen=True)
+class TransferFailed:
+    """A transferência não se completou; a chamada original continua."""
+
+    call_id: str
+    target: str = ""
+    code: int | None = None
+    reason: str = ""
+    account_id: str = ""
 
 
 @dataclass(frozen=True)

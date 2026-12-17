@@ -40,6 +40,7 @@ END_REASON_TEXT: dict[str, str] = {
     "TIMEOUT": "Sem resposta",
     "NETWORK_ERROR": "Erro de rede",
     "FAILED": "Falhou",
+    "TRANSFERRED": "Transferida",
 }
 
 DIRECTION_TEXT: dict[str, str] = {"in": "Recebida", "out": "Realizada", "missed": "Perdida"}
@@ -96,6 +97,17 @@ def call_state_text(
     if state == CallState.ENDED and reason:
         text = f"{text}: {reason}"
     return text
+
+
+def transfer_status_text(state: str, target: str = "", detail: str = "") -> str:
+    """Texto da transferência em andamento (vazio se não há)."""
+    if not state:
+        return ""
+    who = (target or "").strip()
+    text = f"Transferindo para {who}" if who else "Transferindo"
+    if state == "ACCEPTED" and detail:
+        return f"{text}: {detail}"
+    return f"{text}..."
 
 
 def reg_state_text(state: RegState) -> str:

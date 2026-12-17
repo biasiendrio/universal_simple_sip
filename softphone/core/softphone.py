@@ -525,6 +525,9 @@ class SoftphoneService:
             return
         self._post(lambda: self.manager.send_dtmf(call_id, d))
 
+    def transfer(self, call_id: str, target: str) -> None:
+        self._post(lambda: self.manager.transfer(call_id, target))
+
     def list_calls(self) -> list[CallStateChanged]:
         return self.manager.list_calls()
 

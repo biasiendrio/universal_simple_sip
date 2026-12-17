@@ -44,3 +44,4 @@ class EndReason(str, Enum):
     TIMEOUT = "TIMEOUT"
     NETWORK_ERROR = "NETWORK_ERROR"
     FAILED = "FAILED"
+    TRANSFERRED = "TRANSFERRED"

@@ -91,6 +91,10 @@ class SoftphoneAPI(Protocol):
     def send_dtmf(self, call_id: str, digit: str) -> None:
         """Dígito em ``0-9*#A-D``."""
 
+    def transfer(self, call_id: str, target: str) -> None:
+        """Transferência cega (REFER) da chamada conectada/em espera. Só enfileira; destino inválido ou falha
+        chegam como ``TransferFailed`` e a chamada continua."""
+
     def list_calls(self) -> list[CallStateChanged]:
         """Último estado de cada chamada não ENDED."""
 

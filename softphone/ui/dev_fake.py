@@ -42,8 +42,10 @@ from softphone.core.events import (
     IncomingCall,
     LogLine,
     RegistrationChanged,
+    TransferFailed,
 )
 from softphone.domain.enums import CallState, Direction, EndReason, RegState
+from softphone.domain.transfer import TransferTargetError, normalize_refer_target
 from softphone.persistence.contacts_repo import ContactsRepository
 from softphone.persistence.db import open_database
 from softphone.persistence.history_repo import HistoryEntry, HistoryRepository
@@ -70,6 +72,9 @@ class _Call:
     early_media: bool = False
     reason: str = ""
     code: int | None = None
+    transfer_state: str = ""
+    transfer_target: str = ""
+    transfer_detail: str = ""
 
 
 class _Scheduler:
@@ -217,6 +222,8 @@ class FakeSoftphoneService:
             on_hold=c.state == CallState.HELD, remote_hold=c.remote_hold, is_active=c.is_active,
             early_media=c.early_media, account_label=c.account_label,
             sip_call_id=f"{c.call_id[:12]}@demo",
+            transfer_state=c.transfer_state, transfer_target=c.transfer_target,
+            transfer_detail=c.transfer_detail,
         )
 
     def _publish(self, c: _Call) -> None:
@@ -249,6 +256,9 @@ class FakeSoftphoneService:
         if c.state == CallState.ENDED or c.call_id not in self._calls:
             return
         c.state, c.is_active, c.reason, c.code = CallState.ENDED, False, text, code
+        c.transfer_state, c.transfer_detail = "", ""
+        if reason != EndReason.TRANSFERRED:
+            c.transfer_target = ""
         self._emit(dataclasses.replace(self._snapshot(c), end_reason=reason))
         del self._calls[c.call_id]
         duration = int(time.time() - c.connected_at) if c.connected_at else 0
@@ -640,6 +650,8 @@ class FakeSoftphoneService:
             c = self._calls.get(call_id)
             if c is None:
                 return
+            if c.transfer_state:
+                return
             if on:
                 if c.state == CallState.CONNECTED:
                     self._hold_locally(c)
@@ -653,6 +665,9 @@ class FakeSoftphoneService:
                 self._resume_locked(c)
 
     def _resume_locked(self, c: _Call) -> None:
+        if c.transfer_state:
+            self._log(f"Retomar ignorado: transferência em andamento ({c.call_id[:8]})", c.account_id)
+            return
         if c.state != CallState.HELD:
             self._log(f"Retomar ignorado: chamada {c.call_id[:8]} não está em espera", c.account_id)
             return
@@ -665,6 +680,58 @@ class FakeSoftphoneService:
                 return
         self._set_state(c, CallState.CONNECTED, active=True)
         self._log(f"re-INVITE sendrecv para {c.number}", c.account_id)
+
+    def transfer(self, call_id: str, target: str) -> None:
+        with self._lock:
+            c = self._calls.get(call_id)
+
+            def fail(shown: str, code: int | None, reason: str) -> None:
+                self._emit(TransferFailed(call_id=call_id, target=shown, code=code, reason=reason,
+                                          account_id=c.account_id if c else ""))
+
+            shown = target if isinstance(target, str) else ""
+            if c is None or c.state not in (CallState.CONNECTED, CallState.HELD):
+                fail(shown, None, "A chamada não está conectada")
+                return
+            if c.transfer_state:
+                fail(shown, None, "Já há uma transferência em andamento")
+                return
+            acc = self._acc(c.account_id)
+            try:
+                uri = normalize_refer_target(target, acc.domain if acc and acc.domain else "demo.local")
+            except TransferTargetError as exc:
+                fail(shown, None, str(exc))
+                return
+            c.transfer_state, c.transfer_target, c.transfer_detail = "REQUESTED", uri, ""
+            self._publish(c)
+            self._log(f"REFER enviado para {uri}", c.account_id)
+            declined = uri.split(":", 1)[-1].split("@", 1)[0] == "999"
+
+            def still() -> _Call | None:
+                cur = self._calls.get(call_id)
+                return cur if cur is not None and cur.transfer_target == uri and cur.transfer_state else None
+
+            def accepted() -> None:
+                with self._lock:
+                    cur = still()
+                    if cur is None:
+                        return
+                    if declined:
+                        cur.transfer_state, cur.transfer_target, cur.transfer_detail = "", "", ""
+                        self._publish(cur)
+                        fail(uri, 603, "603 Decline")
+                        return
+                    cur.transfer_state, cur.transfer_detail = "ACCEPTED", "180 Ringing"
+                    self._publish(cur)
+                    self._sched.after(self._t(1.0), done)
+
+            def done() -> None:
+                with self._lock:
+                    cur = still()
+                    if cur is not None:
+                        self._end(cur, EndReason.TRANSFERRED, None, "Transferida")
+
+            self._sched.after(self._t(0.4), accepted)
 
     def send_dtmf(self, call_id: str, digit: str) -> None:
         with self._lock:

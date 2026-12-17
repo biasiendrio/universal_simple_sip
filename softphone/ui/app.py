@@ -26,6 +26,7 @@ from softphone.core.events import (
     IncomingCall,
     LogLine,
     RegistrationChanged,
+    TransferFailed,
 )
 from softphone.domain.enums import CallState
 from softphone.ui.accounts_dialog import AccountsDialog
@@ -341,6 +342,8 @@ class SoftphoneApp:
 
     def dispatch(self, event: object) -> None:
         if isinstance(event, (IncomingCall, CallStateChanged)):
+            before = self.calls_vm.get(event.call_id)
+            transferred_to = before.transfer_target if before is not None else ""
             self.calls_vm.apply(event)
             self.calls_panel.refresh()
             self._sync_calls_panel()
@@ -351,8 +354,17 @@ class SoftphoneApp:
             elif event.state == CallState.ENDED and event.reason and event.end_reason is not None:
                 if event.end_reason.value in ("FAILED", "BUSY", "REJECTED_REMOTE", "TIMEOUT", "NETWORK_ERROR"):
                     self.status_bar.show_message(f"Chamada para {event.remote_number}: {event.reason}")
+            if isinstance(event, CallStateChanged) and event.state == CallState.ENDED and (
+                event.end_reason is not None and event.end_reason.value == "TRANSFERRED"
+            ):
+                who = event.transfer_target or transferred_to or event.remote_number
+                self.status_bar.show_message(f"Chamada transferida para {who}")
             if isinstance(event, CallStateChanged):
                 self.accounts_vm_changed_by_calls()
+        elif isinstance(event, TransferFailed):
+            who = event.target or "o destino"
+            why = event.reason or (str(event.code) if event.code else "sem detalhe")
+            self.status_bar.show_message(f"Transferência para {who} falhou: {why}")
         elif isinstance(event, RegistrationChanged):
             if self.accounts_vm.apply(event):
                 self._refresh_account_views()

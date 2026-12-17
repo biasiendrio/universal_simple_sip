@@ -14,6 +14,7 @@ from softphone.core.events import (
     RegistrationChanged,
 )
 from softphone.domain.enums import CallState, Direction, RegState
+from softphone.domain.transfer import TransferTargetError, normalize_refer_target
 from softphone.ui import formatting
 
 # Ações possíveis dos botões de uma linha (valores usados pela UI).
@@ -25,6 +26,7 @@ MUTE = "mute"
 HOLD = "hold"
 RESUME = "resume"
 HANGUP = "hangup"
+TRANSFER = "transfer"
 
 # Estados em que a chamada ativa ainda não está conectada (não dá para segurá-la).
 _PENDING_STATES = (CallState.DIALING, CallState.RINGING, CallState.ANSWERING)
@@ -60,7 +62,18 @@ class CallItem:
     waiting: bool = False  # INCOMING com outra chamada ativa (call waiting)
     attention: bool = False  # HELD sem nenhuma ativa: destacar "Retomar"
     resume_blocked: bool = False  # ativa ainda não conectada: retomar é ignorado (R7)
+    transfer_state: str = ""  # "", "REQUESTED" ou "ACCEPTED" (transferência cega em andamento)
+    transfer_target: str = ""
+    transfer_detail: str = ""
     seq: int = 0
+
+    @property
+    def transferring(self) -> bool:
+        return bool(self.transfer_state)
+
+    @property
+    def transfer_text(self) -> str:
+        return formatting.transfer_status_text(self.transfer_state, self.transfer_target, self.transfer_detail)
 
     @property
     def title(self) -> str:
@@ -75,6 +88,12 @@ class CallItem:
             remote_hold=self.remote_hold,
             reason=self.reason,
         )
+
+
+def _transfer_spec(item: CallItem, enabled: bool = True) -> ButtonSpec:
+    if item.transferring:
+        return ButtonSpec(TRANSFER, "Transferindo...", enabled=False)
+    return ButtonSpec(TRANSFER, "Transferir...", enabled=enabled)
 
 
 def button_states(item: CallItem) -> list[ButtonSpec]:
@@ -93,9 +112,11 @@ def button_states(item: CallItem) -> list[ButtonSpec]:
         ]
     if state == CallState.CONNECTED:
         active = item.is_active
+        busy = item.transferring
         return [
-            ButtonSpec(MUTE, "Ativar som" if item.muted else "Mudo", enabled=active),
-            ButtonSpec(HOLD, "Espera", enabled=active),
+            ButtonSpec(MUTE, "Ativar som" if item.muted else "Mudo", enabled=active and not busy),
+            ButtonSpec(HOLD, "Espera", enabled=active and not busy),
+            _transfer_spec(item, active),
             ButtonSpec(HANGUP, "Desligar"),
         ]
     if state == CallState.HELD:
@@ -104,10 +125,11 @@ def button_states(item: CallItem) -> list[ButtonSpec]:
             ButtonSpec(
                 RESUME,
                 "Retomar",
-                enabled=not item.resume_blocked,
+                enabled=not item.resume_blocked and not item.transferring,
                 emphasized=item.attention,
                 hint=hint,
             ),
+            _transfer_spec(item),
             ButtonSpec(HANGUP, "Desligar"),
         ]
     if state in (CallState.DIALING, CallState.RINGING, CallState.ANSWERING):
@@ -167,6 +189,9 @@ class CallsViewModel:
             item.is_active = event.is_active
             item.early_media = event.early_media
             item.reason = event.reason
+            item.transfer_state = event.transfer_state
+            item.transfer_target = event.transfer_target
+            item.transfer_detail = event.transfer_detail
             self._recompute()
             return True
         return False
@@ -254,6 +279,19 @@ TABS: tuple[tuple[str, str], ...] = (("dial", "Discador"), ("history", "Históri
 def tab_for_index(index: int) -> str | None:
     """Chave da aba (``dial``/``history``/``contacts``) ou ``None`` se o índice não existe."""
     return TABS[index][0] if 0 <= index < len(TABS) else None
+
+
+class TransferModel:
+    """Regras do diálogo de transferência cega (sem Tk). A normalização final é do núcleo (``api.transfer``)."""
+
+    @staticmethod
+    def validate(text: str) -> str:
+        """Mensagem de erro em pt-BR, ou ``""`` se o destino é aceitável."""
+        try:
+            normalize_refer_target(text, "exemplo.invalid")
+        except TransferTargetError as exc:
+            return str(exc)
+        return ""
 
 
 class DialpadModel:

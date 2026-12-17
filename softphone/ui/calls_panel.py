@@ -11,6 +11,7 @@ from tkinter import ttk
 from typing import Callable
 
 from softphone.ui import formatting, theme, viewmodel
+from softphone.ui.transfer_dialog import TransferDialog
 from softphone.ui.viewmodel import CallItem, CallsViewModel, ButtonSpec
 from softphone.ui.widgets import ButtonRow, RoundButton
 
@@ -104,6 +105,8 @@ class CallRow(ttk.Frame):
             extra += " · Mudo"
         specs = viewmodel.button_states(item)
         hint = next((f" · {sp.hint}" for sp in specs if sp.hint), "")
+        if item.transferring:
+            extra += f" · {item.transfer_text}"
         self.detail.configure(text=f"{item.state_text}{extra} · {arrow}{account}{hint}")
         self.tick(time.time())
         self._rebuild_buttons(specs)
@@ -164,8 +167,29 @@ class CallsPanel(ttk.Frame):
             viewmodel.HOLD: lambda i: api.set_hold(i.call_id, True),
             viewmodel.RESUME: lambda i: api.switch_to(i.call_id),
             viewmodel.HANGUP: lambda i: api.hangup(i.call_id),
+            viewmodel.TRANSFER: self._open_transfer,
         }
+        self._transfer_dialog: TransferDialog | None = None
         self._tick()
+
+    def _open_transfer(self, item: CallItem) -> None:
+        """Um diálogo de transferência por vez."""
+        dlg = self._transfer_dialog
+        if dlg is not None and dlg.winfo_exists():
+            dlg.lift()
+            dlg.focus_set()
+            return
+        self._transfer_dialog = TransferDialog(self.winfo_toplevel(), self._api, item)
+
+    def _sync_transfer_dialog(self) -> None:
+        dlg = self._transfer_dialog
+        if dlg is None:
+            return
+        if not dlg.winfo_exists():
+            self._transfer_dialog = None
+        elif self._vm.get(dlg.call_id) is None:
+            dlg.close_ended()
+            self._transfer_dialog = None
 
     def _answer_and_end(self, item: CallItem) -> None:
         """Atender e encerrar a atual: ``hangup(atual)`` e depois ``answer(nova)`` (comandos ordenados)."""
@@ -176,6 +200,7 @@ class CallsPanel(ttk.Frame):
 
     def refresh(self) -> None:
         rows = self._vm.rows
+        self._sync_transfer_dialog()
         wanted = [r.call_id for r in rows]
         for cid in list(self._rows):
             if cid not in wanted:
@@ -212,6 +237,8 @@ class CallsPanel(ttk.Frame):
         self._timer_job = self.after(1000, self._tick)
 
     def destroy(self) -> None:
+        if self._transfer_dialog is not None and self._transfer_dialog.winfo_exists():
+            self._transfer_dialog.close_ended()
         if self._timer_job is not None:
             try:
                 self.after_cancel(self._timer_job)

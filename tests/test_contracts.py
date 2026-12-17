@@ -64,7 +64,7 @@ class EnumsTest(unittest.TestCase):
         self.assertEqual(
             names(EndReason),
             {"LOCAL_HANGUP", "REMOTE_HANGUP", "CANCELLED", "REJECTED_LOCAL", "REJECTED_REMOTE",
-             "BUSY", "MISSED", "TIMEOUT", "NETWORK_ERROR", "FAILED"},
+             "BUSY", "MISSED", "TIMEOUT", "NETWORK_ERROR", "FAILED", "TRANSFERRED"},
         )
 
     def test_enums_are_str_with_name_as_value(self):
