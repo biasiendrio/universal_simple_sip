@@ -1,6 +1,7 @@
 """Transporte UDP (spec v2, §4.2). Um ``Transport`` por conta.
 
-Este módulo é um dos três lugares onde ``socket`` é permitido (com ``media.py`` e ``rtp_ports.py``).
+Este módulo é um dos quatro lugares onde ``socket`` é permitido (com ``ws_transport.py``, ``media.py`` e
+``rtp_ports.py``).
 Também concentra a resolução de nomes e a descoberta do IP local, para que o resto do núcleo
 não toque em socket (e para o ``FakeTransport`` poder substituí-las nos testes).
 """
@@ -15,7 +16,7 @@ from abc import ABC, abstractmethod
 from collections.abc import Callable
 
 __all__ = ["Transport", "UdpTransport", "FakeTransport", "TransportError", "AddressInUse", "ResolveError",
-           "resolve_ipv4", "local_ip_for", "DatagramHandler", "Addr"]
+           "resolve_ipv4", "local_ip_for", "DatagramHandler", "EventHandler", "Addr"]
 
 log = logging.getLogger("softphone.transport")
 Addr = tuple[str, int]
@@ -57,7 +58,28 @@ def local_ip_for(remote: Addr) -> str:
         s.close()
 
 
+EventHandler = Callable[[str, str], None]  # (kind, detail); kind: "connected" | "failed" | "closed"
+
+
 class Transport(ABC):
+    # Transporte confiável (WS/TCP) dispensa retransmissão de transações. Via/Contact seguem ``via_proto``.
+    reliable: bool = False
+    via_proto: str = "UDP"  # "UDP", "WS" ou "WSS"
+    _event_handler: EventHandler | None = None
+
+    def set_event_handler(self, handler: EventHandler | None) -> None:
+        """Eventos de conexão (``connected``/``failed``/``closed``, ``detail`` em pt-BR). Pode ser chamado de
+        qualquer thread: quem registra deve repassar ao reator. UDP nunca dispara."""
+        self._event_handler = handler
+
+    def _notify(self, kind: str, detail: str = "") -> None:
+        handler = self._event_handler
+        if handler is not None:
+            try:
+                handler(kind, detail)
+            except Exception:
+                log.exception("erro no tratador de eventos do transporte")
+
     @abstractmethod
     def start(self, on_datagram: DatagramHandler) -> None:
         """Abre o socket e começa a entregar datagramas (``on_datagram`` roda em qualquer thread)."""
@@ -166,9 +188,14 @@ class FakeTransport(Transport):
       ``fail_resolve=True`` simula DNS quebrado.
     - ``fail_send``: ``True`` faz ``send`` levantar ``TransportError`` (rede caída).
     - ``fail_start``: ``True`` faz ``start`` levantar ``AddressInUse``.
+    - ``reliable`` / ``via_proto``: simulam um transporte confiável (ex.: ``reliable=True, via_proto="WS"``).
+    - ``fire(kind, detail)``: dispara um evento de conexão (``connected``/``failed``/``closed``).
     """
 
-    def __init__(self, local_ip: str = "127.0.0.1", port: int = 5060, *, hosts: dict[str, str] | None = None) -> None:
+    def __init__(self, local_ip: str = "127.0.0.1", port: int = 5060, *, hosts: dict[str, str] | None = None,
+                 reliable: bool = False, via_proto: str = "UDP") -> None:
+        self.reliable = reliable
+        self.via_proto = via_proto
         self._local = (local_ip, port)
         self.hosts = dict(hosts or {})
         self.sent: list[tuple[bytes, Addr]] = []
@@ -227,6 +254,10 @@ class FakeTransport(Transport):
         handler = self._on_datagram
         if handler is not None:
             handler(bytes(data), addr)
+
+    def fire(self, kind: str, detail: str = "") -> None:
+        """Simula um evento de conexão do transporte (mesma thread de quem chama)."""
+        self._notify(kind, detail)
 
     def take_sent(self) -> list[tuple[bytes, Addr]]:
         with self._lock:

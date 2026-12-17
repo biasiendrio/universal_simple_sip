@@ -74,8 +74,20 @@ class RegistrationManager:
         self._on_unregistered: list[Callable[[], None]] = []
         self._pending_register = False
         self._stopped = False
+        # Gancho do dono: chamado quando o timer de retry vence (estado FAILED). Se devolver True, o dono assumiu o
+        # novo ciclo (ex.: tentar o WebSocket de novo) e o registrar não faz nada.
+        self.on_retry: Callable[[], bool] | None = None
 
     # ------------------------------------------------------------------ API
+    @property
+    def attempt(self) -> int:
+        """Tentativas de backoff já feitas (o dono pode carregá-las para um novo registrar)."""
+        return self._attempt
+
+    @attempt.setter
+    def attempt(self, value: int) -> None:
+        self._attempt = max(0, int(value))
+
     def on_datagram(self, data: bytes, addr: tuple[str, int]) -> None:
         """Conveniência para uso isolado: encaminha para a camada de transações."""
         self.layer.on_datagram(data, addr)
@@ -86,8 +98,8 @@ class RegistrationManager:
         self.password = password
         self._expires_req = account.register_expires
 
-    def register(self) -> None:
-        """Inicia (ou renova) o registro."""
+    def register(self, *, keep_attempt: bool = False) -> None:
+        """Inicia (ou renova) o registro. ``keep_attempt`` preserva o backoff (novo ciclo disparado pelo dono)."""
         if self._stopped:
             return
         self._cancel_timers()
@@ -96,7 +108,8 @@ class RegistrationManager:
             return
         if self.state is RegState.REGISTERING:
             return
-        self._attempt = 0
+        if not keep_attempt:
+            self._attempt = 0
         self._start_cycle(RegEvent.REGISTER if self.state in (RegState.UNREGISTERED, RegState.FAILED) else RegEvent.REFRESH_TIMER)
 
     def unregister(self, on_done: Callable[[], None] | None = None) -> None:
@@ -357,4 +370,6 @@ class RegistrationManager:
     def _on_retry(self) -> None:
         self._retry = None
         if self.state is RegState.FAILED and not self._stopped:
+            if self.on_retry is not None and self.on_retry():
+                return
             self._start_cycle(RegEvent.RETRY_TIMER)

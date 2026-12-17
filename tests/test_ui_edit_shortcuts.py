@@ -49,5 +49,27 @@ class EditShortcutsTest(unittest.TestCase):
         self.assertEqual(w.get("sel.first", "sel.last"), "log")
 
 
+    def test_account_dialog_websocket_entry_select_all(self) -> None:
+        """O campo novo "WebSocket (WebRTC)" também aceita Ctrl+A (ttk.Entry dentro de um Toplevel)."""
+        from softphone.ui.account_dialog import AccountDialog
+        from softphone.ui.dev_fake import FakeSoftphoneService
+
+        api = FakeSoftphoneService(speed=20.0, autoplay=False)
+        api.start()
+        self.addCleanup(api.stop)
+        dlg = AccountDialog(self.root, api)  # o root inteiro é destruído no tearDown
+        entry = dlg.entries["ws_url"]
+        self.assertIsInstance(entry, ttk.Entry)
+        dlg.vars["ws_url"].set("wss://pbx.exemplo.com:8089/ws")
+        self.root.update()
+        entry.focus_force()
+        self.root.update()
+        if dlg.focus_get() is not entry:
+            self.skipTest("sem foco de teclado neste X (sem gerenciador de janelas)")
+        entry.event_generate("<Control-a>")
+        self.root.update()
+        self.assertEqual(entry.selection_get(), "wss://pbx.exemplo.com:8089/ws")
+
+
 if __name__ == "__main__":
     unittest.main()

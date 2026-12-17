@@ -30,6 +30,7 @@ def build_service(
     rtp_port_range: tuple[int, int] | None = DEFAULT_RTP_PORT_RANGE,
     sd_module: Any = None,
     keyring_module: Any = None,
+    ws_transport_factory: Callable[[Account], Transport] | None = None,
 ) -> SoftphoneService:
     """Monta o ``SoftphoneService`` (ainda não iniciado: chame ``start()``).
 
@@ -51,6 +52,7 @@ def build_service(
     service = SoftphoneService(
         settings_dir=settings_dir,
         transport_factory=transport_factory,
+        ws_transport_factory=ws_transport_factory,
         audio_backend=audio_backend,
         clock=clock or time.monotonic,
         timers=timers or _Timers(),

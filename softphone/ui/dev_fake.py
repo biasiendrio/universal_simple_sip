@@ -143,6 +143,7 @@ class FakeSoftphoneService:
         self._calls: dict[str, _Call] = {}
         self._order: list[str] = []
         self._reg: dict[str, tuple[RegState, int | None, str]] = {}
+        self._path: dict[str, tuple[str, str]] = {}  # conta -> (caminho "", "ws" ou "sip", nota)
         self._passwords: dict[str, str] = {}
         self._trace_on = False
         self._trace: list[str] = []
@@ -339,6 +340,8 @@ class FakeSoftphoneService:
     def set_account(self, account: Account) -> str:
         with self._lock:
             acc = dataclasses.replace(account)
+            if isinstance(acc.ws_url, str):
+                acc.ws_url = acc.ws_url.strip()
             existing = self._acc(acc.id) if acc.id else None
             errors = validate_account(acc, list(self._settings.accounts))
             if errors:
@@ -387,6 +390,7 @@ class FakeSoftphoneService:
             self._settings.accounts.remove(acc)
             self._passwords.pop(account_id, None)
             self._reg.pop(account_id, None)
+            self._path.pop(account_id, None)
             if self._settings.default_account_id == account_id:
                 self._settings.default_account_id = next(
                     (a.id for a in self._settings.accounts if a.enabled), None
@@ -417,19 +421,33 @@ class FakeSoftphoneService:
                         has_password=a.id in self._passwords,
                         is_default=a.id == self._settings.default_account_id,
                         active_calls=self._calls_of(a.id),
+                        path=self._path.get(a.id, ("", ""))[0], path_note=self._path.get(a.id, ("", ""))[1],
                     )
                 )
             return out
 
-    def _set_reg(self, account_id: str, state: RegState, code: int | None = None, reason: str = "") -> None:
+    def _set_reg(self, account_id: str, state: RegState, code: int | None = None, reason: str = "",
+                 path: str = "", path_note: str = "") -> None:
         with self._lock:
             if self._acc(account_id) is None or self._stopped:
                 return
             self._reg[account_id] = (state, code, reason)
-        self._emit(RegistrationChanged(account_id, state, code, reason))
+            self._path[account_id] = (path, path_note)
+        self._emit(RegistrationChanged(account_id, state, code, reason, path, path_note))
+
+    def _ws_sim(self, account_id: str) -> tuple[str, str]:
+        """Caminho simulado: sem ``ws_url`` nada; com ``ws_url`` "ws", e "sip" com nota se o endereço contém "falha"."""
+        acc = self._acc(account_id)
+        url = (acc.ws_url if acc else "") or ""
+        if not url.strip():
+            return "", ""
+        if "falha" in url.lower():
+            return "sip", "WebSocket indisponível: conexão recusada"
+        return "ws", ""
 
     def _register_now(self, account_id: str, delay: float = 0.4) -> None:
-        self._set_reg(account_id, RegState.REGISTERING)
+        has_ws = bool(self._ws_sim(account_id)[0])
+        self._set_reg(account_id, RegState.REGISTERING, path="ws" if has_ws else "")
         self._log("REGISTER enviado", account_id)
 
         def done() -> None:
@@ -439,7 +457,8 @@ class FakeSoftphoneService:
             if self._reg.get(account_id, (None,))[0] != RegState.REGISTERING:
                 return
             self._log("REGISTER 200 OK", account_id)
-            self._set_reg(account_id, RegState.REGISTERED, 200, "OK")
+            path, note = self._ws_sim(account_id)
+            self._set_reg(account_id, RegState.REGISTERED, 200, "OK", path, note)
 
         self._sched.after(self._t(delay * 2 + 0.3 * len(self._reg)), done)
 

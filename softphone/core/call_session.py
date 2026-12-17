@@ -421,6 +421,9 @@ class CallSession:
             er = EndReason.REJECTED_REMOTE
         elif 300 <= code < 400:
             er, text = EndReason.FAILED, f"{text} (redirecionamento não suportado)"
+        elif code == 488 and self.ep.proto in ("WS", "WSS"):
+            er = EndReason.FAILED
+            text = "488 O servidor exige áudio WebRTC (DTLS), que este aplicativo não suporta no WebSocket"
         else:
             er = EndReason.FAILED
         self._finish(er, code, text)
@@ -538,7 +541,8 @@ class CallSession:
             state["interval"] = min(state["interval"] * 2, t2)
             state["timer"] = self._later(state["interval"], fire, "retx-200")
 
-        state["timer"] = self._later(t1, fire, "retx-200")
+        if not getattr(self.layer.transport, "reliable", False):  # transporte confiável: sem retransmitir o 200
+            state["timer"] = self._later(t1, fire, "retx-200")
         self._later(64 * t1, lambda: self._give_up_200(cseq), "ack-timeout")
 
     def _peer_addr_for_reply(self) -> Addr:

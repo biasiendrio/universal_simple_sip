@@ -9,6 +9,7 @@ Roda inteira na thread do reator; não usa socket (só o ``Transport``).
 from __future__ import annotations
 
 import logging
+import re
 from collections.abc import Callable, Iterable
 from typing import Any, Protocol
 
@@ -81,7 +82,19 @@ class SipEndpoint:
         return f"sip:{self.domain}"
 
     @property
+    def proto(self) -> str:
+        return (getattr(self.transport, "via_proto", "UDP") or "UDP").upper()
+
+    @property
+    def invalid_host(self) -> str:
+        """Host estável por conta para Via/Contact em WebSocket (RFC 7118 §5): ``<id>.invalid``."""
+        label = re.sub(r"[^a-z0-9-]+", "-", str(getattr(self.account, "id", "") or "ua").lower()).strip("-") or "ua"
+        return f"{label}.invalid"
+
+    @property
     def contact_uri(self) -> str:
+        if self.proto in ("WS", "WSS"):
+            return f"sip:{self.account.username}@{self.invalid_host};transport=ws"
         return f"sip:{self.account.username}@{self.local_ip}:{self.local_port};transport=udp"
 
     @property
@@ -101,6 +114,8 @@ class SipEndpoint:
         return addr
 
     def via(self, branch: str | None = None) -> str:
+        if self.proto in ("WS", "WSS"):
+            return f"SIP/2.0/{self.proto} {self.invalid_host};branch={branch or new_branch()}"
         return f"SIP/2.0/UDP {self.local_ip}:{self.local_port};rport;branch={branch or new_branch()}"
 
     def resolve_uri_host(self, host: str, port: int | None) -> Addr:
@@ -193,7 +208,8 @@ class ClientTransaction:
         L = self.layer
         L.client[self.key] = self
         L.send_raw(self._raw, self.addr)
-        self._schedule_retx()
+        if not L.reliable:  # transporte confiável: sem retransmissão (timers A/E); B/F continuam
+            self._schedule_retx()
         self._timers.append(L.scheduler.call_later(64 * L.timers.t1, self._on_timeout, f"timeout-{self.method}"))
 
     def _schedule_retx(self) -> None:
@@ -272,10 +288,16 @@ class ClientTransaction:
             else:
                 self.state = "completed"
                 self._send_ack(resp)
-                self._timers.append(L.scheduler.call_later(64 * L.timers.t1, self.terminate, "timerD"))
+                if L.reliable:  # timer D = 0
+                    self.terminate()
+                else:
+                    self._timers.append(L.scheduler.call_later(64 * L.timers.t1, self.terminate, "timerD"))
         else:
             self.state = "completed"
-            self._timers.append(L.scheduler.call_later(L.timers.t4, self.terminate, "timerK"))
+            if L.reliable:  # timer K = 0
+                self.terminate()
+            else:
+                self._timers.append(L.scheduler.call_later(L.timers.t4, self.terminate, "timerK"))
         self.on_response(resp)
 
     def _send_ack(self, resp: SipMessage) -> None:
@@ -332,11 +354,15 @@ class ServerTransaction:
             else:
                 self.state = "completed"
                 self._interval = L.timers.t1
-                self._g = L.scheduler.call_later(self._interval, self._retransmit_final, "timerG")
+                if not L.reliable:  # timer G só em transporte não confiável
+                    self._g = L.scheduler.call_later(self._interval, self._retransmit_final, "timerG")
                 self._timers.append(L.scheduler.call_later(64 * L.timers.t1, self._h_timeout, "timerH"))
         else:
             self.state = "completed"
-            self._timers.append(L.scheduler.call_later(64 * L.timers.t1, self.terminate, "timerJ"))
+            if L.reliable:  # timer J = 0
+                self.terminate()
+            else:
+                self._timers.append(L.scheduler.call_later(64 * L.timers.t1, self.terminate, "timerJ"))
 
     def _retransmit_final(self) -> None:
         if self.state != "completed" or self._raw is None:
@@ -361,6 +387,9 @@ class ServerTransaction:
                 self._g.cancel()
             for t in self._timers:
                 t.cancel()
+            if self.layer.reliable:  # timer I = 0
+                self.terminate()
+                return
             self._timers = [self.layer.scheduler.call_later(self.layer.timers.t4, self.terminate, "timerI")]
 
     def terminate(self) -> None:
@@ -389,6 +418,10 @@ class TransactionLayer:
         # ganchos do dono (AccountRuntime)
         self.on_request: Callable[[SipMessage, Addr, ServerTransaction | None], None] = lambda r, a, s: None
         self.on_stray_response: Callable[[SipMessage, Addr], None] = lambda r, a: None
+
+    @property
+    def reliable(self) -> bool:
+        return bool(getattr(self.transport, "reliable", False))
 
     def _local(self) -> Addr:
         ip, port = self.transport.local_addr

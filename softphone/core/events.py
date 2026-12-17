@@ -14,6 +14,8 @@ class RegistrationChanged:
     state: RegState
     code: int | None = None
     reason: str = ""
+    path: str = ""  # "" (sem WebSocket configurado), "ws" ou "sip" (caiu para SIP/UDP pelo domínio)
+    path_note: str = ""  # ex.: "WebSocket indisponível: certificado inválido"
 
 
 @dataclass(frozen=True)

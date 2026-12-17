@@ -114,6 +114,15 @@ def reg_state_text(state: RegState) -> str:
     return REG_STATE_TEXT.get(state, str(state))
 
 
+def reg_path_text(path: str, fallback: bool = False) -> str:
+    """Caminho do registro para a interface (sem ':'; o chip da barra corta o texto no primeiro ':')."""
+    if path == "ws":
+        return "WebSocket"
+    if path == "sip":
+        return "SIP (WebSocket falhou)" if fallback else "SIP"
+    return ""
+
+
 def reg_chip_color(state: RegState, enabled: bool = True) -> str:
     """Chave da cor do chip: cinza, amarelo, verde ou vermelho."""
     if not enabled:

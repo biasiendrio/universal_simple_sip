@@ -5,6 +5,8 @@ from __future__ import annotations
 import uuid
 from dataclasses import dataclass, field
 
+from softphone.domain.websocket import WsUrlError, parse_ws_url
+
 CONFIG_VERSION = 2
 
 MIN_MAX_CALLS = 1  # decisão do usuário: mínimo 1 (sem espera nem call waiting)
@@ -29,6 +31,7 @@ class Account:
     enabled: bool = True
     local_port: int = 0  # 0 = efêmera
     keepalive_s: int = 30  # 0 = desligado (OPTIONS)
+    ws_url: str = ""  # ws:// ou wss:// (SIP sobre WebSocket); vazio = só SIP/UDP pelo domínio
 
 
 @dataclass
@@ -70,6 +73,7 @@ NETWORK_FIELDS = (
     "transport",
     "local_port",
     "enabled",
+    "ws_url",
 )
 
 
@@ -119,6 +123,13 @@ def validate_account(a: Account, others: list[Account]) -> list[str]:
     if a.transport != "UDP":
         errors.append('Somente o transporte "UDP" é suportado.')
 
+    ws_url = (a.ws_url or "").strip() if isinstance(a.ws_url, str) else a.ws_url
+    if ws_url != "":
+        try:
+            parse_ws_url(ws_url)  # type: ignore[arg-type]
+        except WsUrlError as exc:
+            errors.append(str(exc))
+
     if username:
         key = (username.lower(), (domain or server).lower())
         for o in peers:
@@ -128,6 +139,14 @@ def validate_account(a: Account, others: list[Account]) -> list[str]:
                 break
 
     return errors
+
+
+def account_warnings(a: Account) -> list[str]:
+    """Avisos que não bloqueiam o salvamento (ex.: ``ws://`` sem criptografia)."""
+    url = (a.ws_url or "").strip() if isinstance(a.ws_url, str) else ""
+    if url[:5].lower() == "ws://":
+        return ["ws:// não é criptografado. Prefira wss://."]
+    return []
 
 
 def validate_app_settings(s: AppSettings) -> list[str]:

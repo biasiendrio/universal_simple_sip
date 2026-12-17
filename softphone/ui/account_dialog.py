@@ -6,7 +6,7 @@ import dataclasses
 import tkinter as tk
 from tkinter import ttk
 
-from softphone.config.models import Account, validate_account
+from softphone.config.models import Account, account_warnings, validate_account
 from softphone.core.api import AccountError
 from softphone.ui import formatting, theme
 from softphone.ui.widgets import RoundButton
@@ -39,6 +39,7 @@ class AccountDialog(tk.Toplevel):
             "password": tk.StringVar(),
             "domain": tk.StringVar(value=a.domain),
             "server": tk.StringVar(value=a.server),
+            "ws_url": tk.StringVar(value=a.ws_url),
             "port": tk.StringVar(value=str(a.port)),
             "auth_user": tk.StringVar(value=a.auth_user or ""),
             "register_expires": tk.StringVar(value=str(a.register_expires)),
@@ -57,6 +58,7 @@ class AccountDialog(tk.Toplevel):
                 ("Senha", "password", "(mantida)" if self._has_password else ""),
                 ("Domínio", "domain", ""),
                 ("Servidor", "server", "vazio = usar o domínio"),
+                ("WebSocket (WebRTC)", "ws_url", "opcional: wss://servidor:porta/ws"),
                 ("Porta", "port", ""),
                 ("Usuário de autenticação", "auth_user", "vazio = igual ao usuário"),
             )),
@@ -81,6 +83,18 @@ class AccountDialog(tk.Toplevel):
                 if hint:
                     ttk.Label(body, text=hint, style="Small.TLabel").grid(row=row, column=2, sticky="w", padx=(px(12), 0))
                 row += 1
+        self.ws_warning = ttk.Label(body, text="", style="Error.TLabel", wraplength=px(520), justify="left")
+        self.ws_warning.grid(row=row, column=1, columnspan=2, sticky="w")
+        row += 1
+        ttk.Label(
+            body,
+            text=("Com WebSocket preenchido, o registro tenta primeiro por ele e, se falhar, usa o SIP pelo domínio. "
+                  "Só a sinalização usa WebSocket; o áudio segue RTP com G.711 (sem DTLS-SRTP)."),
+            style="Small.TLabel", wraplength=px(520), justify="left",
+        ).grid(row=row, column=0, columnspan=3, sticky="w", pady=(px(4), 0))
+        row += 1
+        self.vars["ws_url"].trace_add("write", lambda *_a: self._update_ws_warning())
+        self._update_ws_warning()
         ttk.Checkbutton(body, text="Conta habilitada", variable=self.vars["enabled"]).grid(row=row, column=1, sticky="w", pady=(px(10), 0))
         row += 1
         if self._has_password:
@@ -124,6 +138,10 @@ class AccountDialog(tk.Toplevel):
         except tk.TclError:
             pass
 
+    def _update_ws_warning(self) -> None:
+        probe = Account(ws_url=str(self.vars["ws_url"].get()).strip())
+        self.ws_warning.configure(text="Atenção: " + " ".join(account_warnings(probe)) if account_warnings(probe) else "")
+
     # ---- leitura/validação ----
     def _int(self, key: str, name: str, errors: list[str]) -> int:
         raw = str(self.vars[key].get()).strip()
@@ -142,6 +160,7 @@ class AccountDialog(tk.Toplevel):
         a.username = str(v["username"].get()).strip()
         a.domain = str(v["domain"].get()).strip()
         a.server = str(v["server"].get()).strip()
+        a.ws_url = str(v["ws_url"].get()).strip()
         a.auth_user = str(v["auth_user"].get()).strip() or None
         a.enabled = bool(v["enabled"].get())
         a.port = self._int("port", "Porta", errors)

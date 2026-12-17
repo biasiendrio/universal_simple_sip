@@ -26,6 +26,7 @@ from softphone.config.models import (
     AppSettings,
     AudioSettings,
     new_account_id,
+    account_warnings,
     validate_account,
     validate_app_settings,
 )
@@ -72,7 +73,8 @@ class SoftphoneService:
                  user_agent: str = "SoftphonePy/0.2", stop_timeout: float = 3.0,
                  secret_store: SecretStore | None = None,
                  backend_factory: Callable[[str, Callable[[str], None]], AudioBackend] | None = None,
-                 media_factory: Callable[..., Any] | None = None, keyring_module: Any = None) -> None:
+                 media_factory: Callable[..., Any] | None = None, keyring_module: Any = None,
+                 ws_transport_factory: Callable[[Account], Transport] | None = None) -> None:
         self.settings_dir = Path(settings_dir)
         self.stop_timeout = stop_timeout
         self.events: queue.Queue = queue.Queue()
@@ -88,6 +90,7 @@ class SoftphoneService:
         self.scheduler = Scheduler(clock)
         self.timers = timers or SipTimers()
         self.transport_factory = transport_factory or _default_transport
+        self.ws_transport_factory = ws_transport_factory  # None: o AccountRuntime usa o WsTransport real
         self._backend_factory = backend_factory
         # persistência
         self._config = ConfigStore(self.settings_dir)
@@ -168,7 +171,8 @@ class SoftphoneService:
 
     def _make_runtime(self, a: Account) -> AccountRuntime:
         rt = AccountRuntime(a, self._passwords.get(a.id), env=self.env, manager=self.manager,
-                            transport_factory=self.transport_factory, post_datagram=self._post_datagram, sink=self._emit)
+                            transport_factory=self.transport_factory, post_datagram=self._post_datagram, sink=self._emit,
+                            post_cmd=self._post, ws_transport_factory=self.ws_transport_factory)
         rt.register_on_open = self._auto_register(a.id)
         self._runtimes[a.id] = rt
         return rt
@@ -319,6 +323,7 @@ class SoftphoneService:
         new.username = (new.username or "").strip()
         new.domain = (new.domain or "").strip()
         new.server = (new.server or "").strip()
+        new.ws_url = (new.ws_url or "").strip() if isinstance(new.ws_url, str) else new.ws_url
         if not new.label:
             new.label = f"{new.username}@{new.domain or new.server}"
         with self._lock:
@@ -345,6 +350,8 @@ class SoftphoneService:
         return new.id
 
     def _apply_account(self, a: Account, pw_now: str | None, pw_change: str | None, created: bool) -> None:
+        for warning in account_warnings(a):
+            self._log_text(warning, a.id)
         key = password_key(a.id)
         try:
             if pw_change is not None:
@@ -435,7 +442,8 @@ class SoftphoneService:
             state = rt.reg_state if rt else RegState.UNREGISTERED
             out.append(AccountStatus(account_id=a.id, state=state, code=rt.reg_code if rt else None,
                                      reason=rt.reg_reason if rt else "", has_password=a.id in passwords,
-                                     is_default=a.id == default, active_calls=self.manager.active_calls_for(a.id)))
+                                     is_default=a.id == default, active_calls=self.manager.active_calls_for(a.id),
+                                     path=rt.path if rt else "", path_note=rt.path_note if rt else ""))
         return out
 
     def register(self, account_id: str | None = None) -> None:

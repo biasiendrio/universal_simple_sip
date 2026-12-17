@@ -474,5 +474,170 @@ class SchedulerTest(unittest.TestCase):
         self.assertEqual(ran, ["a", "b"])
 
 
+
+class ReliableBase(Base):
+    """Mesma base, com transporte confiável (WS): sem retransmissão; timers B/F seguem valendo."""
+
+    def setUp(self):
+        super().setUp()
+        self.tr = FakeTransport(local_ip="10.0.0.9", port=5070, reliable=True, via_proto="WS")
+        self.tr.start(lambda d, a: None)
+        self.layer = TransactionLayer(self.tr, self.sched, T, tracer=self.trace, account_id="acc-1")
+
+
+class ReliableClientTest(ReliableBase):
+    def test_non_invite_never_retransmits_but_times_out_at_timer_f(self):
+        self.start(self.request())
+        self.tick(31.9)
+        self.assertEqual(len(self.tr.sent), 1)
+        self.assertEqual(self.timeouts, 0)
+        self.tick(0.2)  # F = 64*T1 = 32 s
+        self.assertEqual(self.timeouts, 1)
+        self.assertEqual(len(self.tr.sent), 1)
+        self.assertEqual(self.layer.client, {})
+        self.assertFalse(any("retransmit" in e for e in self.trace.tracer_events))
+
+    def test_invite_never_retransmits_but_times_out_at_timer_b(self):
+        self.start(self.request("INVITE", "z9hG4bKinv", 7))
+        self.tick(31.9)
+        self.assertEqual(len(self.tr.sent), 1)
+        self.tick(0.2)
+        self.assertEqual(self.timeouts, 1)
+
+    def test_final_response_ends_transaction_immediately_timer_k_zero(self):
+        req = self.request()
+        self.start(req)
+        self.deliver(build_response(req, 200))
+        self.assertEqual([r.status for r in self.resps], [200])
+        self.assertEqual(self.layer.client, {})  # sem esperar T4
+
+    def test_provisional_then_final(self):
+        req = self.request()
+        self.start(req)
+        self.deliver(build_response(req, 100))
+        self.tick(20)
+        self.assertEqual(len(self.tr.sent), 1)
+        self.deliver(build_response(req, 200))
+        self.assertEqual([r.status for r in self.resps], [100, 200])
+        self.assertEqual(self.layer.client, {})
+
+    def test_invite_failure_acks_once_and_ends_timer_d_zero(self):
+        req = self.request("INVITE", "z9hG4bKinv", 7)
+        self.start(req)
+        self.deliver(build_response(req, 486, to_tag="tt"))
+        self.assertEqual(self.sent_methods().count("ACK"), 1)
+        self.assertEqual(self.layer.client, {})
+
+
+class ReliableServerTest(ReliableBase):
+    def inbound(self, method="INVITE", branch="z9hG4bKsrv"):
+        m = SipMessage(method=method, uri="sip:a@10.0.0.9")
+        m.add("Via", f"SIP/2.0/WS pbx.invalid;branch={branch}")
+        m.add("From", "<sip:b@x>;tag=ft")
+        m.add("To", "<sip:a@x>")
+        m.add("Call-ID", "in-1")
+        m.add("CSeq", f"1 {method}")
+        return m
+
+    def capture(self):
+        self.got = []
+        self.layer.on_request = lambda r, a, st: self.got.append((r, st))
+
+    def test_invite_failure_final_is_not_retransmitted_timer_g_off(self):
+        self.capture()
+        req = self.inbound()
+        self.deliver(req)
+        st = self.got[0][1]
+        st.respond(build_response(req, 486, to_tag="t"))
+        self.tick(20)
+        self.assertEqual(len(self.tr.sent), 1)
+        self.assertEqual(st.state, "completed")
+
+    def test_invite_failure_ack_ends_immediately_timer_i_zero(self):
+        self.capture()
+        req = self.inbound()
+        self.deliver(req)
+        st = self.got[0][1]
+        st.respond(build_response(req, 486, to_tag="t"))
+        ack = SipMessage(method="ACK", uri="sip:a@10.0.0.9", headers=list(req.headers))
+        ack.set("CSeq", "1 ACK")
+        self.deliver(ack)
+        self.assertEqual(self.layer.server, {})
+
+    def test_invite_failure_without_ack_still_times_out_timer_h(self):
+        self.capture()
+        req = self.inbound()
+        self.deliver(req)
+        self.got[0][1].respond(build_response(req, 486, to_tag="t"))
+        self.tick(31.9)
+        self.assertNotEqual(self.layer.server, {})
+        self.tick(0.2)
+        self.assertEqual(self.layer.server, {})
+
+    def test_non_invite_ends_right_after_final_timer_j_zero(self):
+        self.capture()
+        req = self.inbound("BYE", "z9hG4bKbye")
+        self.deliver(req)
+        self.got[0][1].respond(build_response(req, 200))
+        self.assertEqual(self.layer.server, {})
+
+    def test_udp_server_keeps_timer_j_and_g(self):  # controle: o caminho UDP segue igual
+        tr = FakeTransport()
+        tr.start(lambda d, a: None)
+        layer = TransactionLayer(tr, self.sched, T, tracer=self.trace)
+        got = []
+        layer.on_request = lambda r, a, st: got.append(st)
+        req = self.inbound("BYE", "z9hG4bKudp")
+        layer.on_datagram(req.serialize(), SERVER)
+        got[0].respond(build_response(req, 200))
+        self.assertNotEqual(layer.server, {})
+        self.tick(33)
+        self.assertEqual(layer.server, {})
+
+
+class EndpointWsTest(unittest.TestCase):
+    def ep(self, proto="WS", acc_id="acc-1b2c"):
+        tr = FakeTransport(local_ip="192.168.1.10", port=41234, reliable=True, via_proto=proto)
+        a = make_account("1001", "pbx.example", server="pbx.example")
+        a.id = acc_id
+        return SipEndpoint(tr, a)
+
+    def test_ws_via_and_contact(self):
+        ep = self.ep("WS")
+        self.assertEqual(ep.via("z9hG4bKx"), "SIP/2.0/WS acc-1b2c.invalid;branch=z9hG4bKx")
+        self.assertEqual(ep.contact_uri, "sip:1001@acc-1b2c.invalid;transport=ws")
+        self.assertNotIn("rport", ep.via())
+
+    def test_wss_via(self):
+        self.assertEqual(self.ep("WSS").via("z9hG4bKx"), "SIP/2.0/WSS acc-1b2c.invalid;branch=z9hG4bKx")
+
+    def test_invalid_host_is_stable_and_hostname_safe(self):
+        a, b = self.ep(acc_id="Acc_ÇÃO 9"), self.ep(acc_id="Acc_ÇÃO 9")
+        self.assertEqual(a.invalid_host, b.invalid_host)
+        self.assertRegex(a.invalid_host, r"^[a-z0-9-]+\.invalid$")
+        self.assertEqual(self.ep(acc_id="").invalid_host, "ua.invalid")
+
+    def test_distinct_accounts_get_distinct_hosts(self):
+        self.assertNotEqual(self.ep(acc_id="aaa").invalid_host, self.ep(acc_id="bbb").invalid_host)
+
+    def test_udp_unchanged_byte_for_byte(self):
+        tr = FakeTransport(local_ip="192.168.1.10", port=41234)
+        ep = SipEndpoint(tr, make_account("1", "pbx.example", server="pbx.example"))
+        ep.resolve()
+        self.assertEqual(ep.via("z9hG4bKfixed"), "SIP/2.0/UDP 192.168.1.10:41234;rport;branch=z9hG4bKfixed")
+        self.assertEqual(ep.contact_uri, "sip:1@192.168.1.10:41234;transport=udp")
+        self.assertFalse(tr.reliable)
+        self.assertEqual(tr.via_proto, "UDP")
+
+    def test_fake_transport_fire_reaches_handler(self):
+        tr = FakeTransport(reliable=True, via_proto="WS")
+        seen = []
+        tr.set_event_handler(lambda k, d: seen.append((k, d)))
+        tr.fire("failed", "motivo")
+        self.assertEqual(seen, [("failed", "motivo")])
+        tr.set_event_handler(None)
+        tr.fire("closed")  # sem tratador: não levanta
+
+
 if __name__ == "__main__":
     unittest.main()

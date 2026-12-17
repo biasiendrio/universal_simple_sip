@@ -83,6 +83,8 @@ class EventsTest(unittest.TestCase):
         self.assertEqual(e.account_id, "acc-1")
         self.assertIsNone(e.code)
         self.assertEqual(e.reason, "")
+        self.assertEqual(e.path, "")
+        self.assertEqual(e.path_note, "")
 
     def test_incoming_call_defaults(self):
         e = ev.IncomingCall("acc-1", "cid", "sip:a@b", "Ana", "1002")
@@ -162,7 +164,7 @@ class ApiTest(unittest.TestCase):
             s.state = RegState.FAILED
         self.assertEqual(
             [f.name for f in dataclasses.fields(AccountStatus)],
-            ["account_id", "state", "code", "reason", "has_password", "is_default", "active_calls"],
+            ["account_id", "state", "code", "reason", "has_password", "is_default", "active_calls", "path", "path_note"],
         )
 
     def test_secret_storage_info_reexported(self):
@@ -223,7 +225,7 @@ class AccountModelTest(unittest.TestCase):
     def test_network_fields(self):
         self.assertEqual(
             NETWORK_FIELDS,
-            ("username", "auth_user", "domain", "server", "port", "transport", "local_port", "enabled"),
+            ("username", "auth_user", "domain", "server", "port", "transport", "local_port", "enabled", "ws_url"),
         )
         names_ = {f.name for f in dataclasses.fields(Account)}
         self.assertTrue(set(NETWORK_FIELDS) <= names_)
@@ -391,11 +393,12 @@ class BuildServiceTest(unittest.TestCase):
         self.assertEqual(
             list(p),
             ["home", "audio_backend", "transport_factory", "timers", "clock",
-             "rtp_port_range", "sd_module", "keyring_module"],
+             "rtp_port_range", "sd_module", "keyring_module", "ws_transport_factory"],
         )
         self.assertEqual(p["home"].kind, inspect.Parameter.POSITIONAL_OR_KEYWORD)
         self.assertIsNone(p["home"].default)
-        for k in ("audio_backend", "transport_factory", "timers", "clock", "sd_module", "keyring_module"):
+        for k in ("audio_backend", "transport_factory", "timers", "clock", "sd_module", "keyring_module",
+                  "ws_transport_factory"):
             self.assertEqual(p[k].kind, inspect.Parameter.KEYWORD_ONLY, k)
             self.assertIsNone(p[k].default, k)
         self.assertEqual(p["rtp_port_range"].kind, inspect.Parameter.KEYWORD_ONLY)

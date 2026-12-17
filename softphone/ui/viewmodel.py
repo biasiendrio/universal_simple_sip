@@ -329,6 +329,8 @@ class AccountRow:
     has_password: bool = False
     is_default: bool = False
     active_calls: int = 0
+    path: str = ""
+    path_note: str = ""
 
     @property
     def account_id(self) -> str:
@@ -351,6 +353,12 @@ class AccountRow:
         text = formatting.reg_state_text(self.state)
         if self.state == RegState.FAILED and self.reason:
             text += f": {self.reason}"
+        elif self.state == RegState.REGISTERED:
+            suffix = formatting.reg_path_text(self.path, fallback=bool(self.path_note))
+            if suffix:
+                text += f" · {suffix}"
+        elif self.state == RegState.REGISTERING and self.path == "ws":
+            text = f"Registrando · {formatting.reg_path_text('ws')}..."
         return text
 
     @property
@@ -368,7 +376,12 @@ class AccountRow:
         if not self.account.enabled:
             return "Conta desabilitada (menu Contas)"
         if self.state == RegState.REGISTERED:
-            return "Conta registrada"
+            hint = "Conta registrada"
+            if self.path_note:
+                hint += f" ({self.path_note})"
+            elif self.path:
+                hint += f" via {formatting.reg_path_text(self.path)}"
+            return hint
         if self.state == RegState.REGISTERING:
             return "Registrando..."
         return "Clique para registrar esta conta"
@@ -390,6 +403,7 @@ class AccountsViewModel:
                 row.state, row.code, row.reason = st.state, st.code, st.reason
                 row.has_password, row.is_default = st.has_password, st.is_default
                 row.active_calls = st.active_calls
+                row.path, row.path_note = getattr(st, "path", ""), getattr(st, "path_note", "")
             rows.append(row)
         self.rows = rows
 
@@ -400,6 +414,7 @@ class AccountsViewModel:
             if row is None:
                 return False
             row.state, row.code, row.reason = event.state, event.code, event.reason
+            row.path, row.path_note = getattr(event, "path", ""), getattr(event, "path_note", "")
             return True
         return False
 

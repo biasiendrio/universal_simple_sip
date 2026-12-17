@@ -35,6 +35,8 @@ class AccountStatus:
     has_password: bool
     is_default: bool
     active_calls: int
+    path: str = ""  # "", "ws" ou "sip"
+    path_note: str = ""
 
 
 class SoftphoneAPI(Protocol):
