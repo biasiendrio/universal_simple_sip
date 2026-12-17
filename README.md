@@ -10,7 +10,7 @@
 ![Plataformas](https://img.shields.io/badge/Linux%20%7C%20Windows%20%7C%20macOS-lightgrey)
 ![Interface](https://img.shields.io/badge/interface-Tkinter-informational)
 ![Licença](https://img.shields.io/badge/licença-GPL--3.0-blue)
-![Versão](https://img.shields.io/badge/versão-0.5.0-green)
+![Versão](https://img.shields.io/badge/versão-0.5.1-green)
 
 </div>
 
@@ -38,7 +38,7 @@ Um telefone SIP para o desktop, no estilo do MicroSIP, escrito só com a bibliot
 Baixe o `.deb` na página de [Releases](../../releases) e instale:
 
 ```bash
-sudo apt install ./softphone-sip_0.5.0_all.deb
+sudo apt install ./softphone-sip_0.5.1_all.deb
 softphone
 ```
 
