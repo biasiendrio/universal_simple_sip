@@ -40,7 +40,7 @@ from softphone.ui.menubar import MenuBar
 from softphone.ui.settings_dialog import SettingsDialog
 from softphone.ui.status_bar import StatusBar
 from softphone.ui.viewmodel import TABS, AccountsViewModel, CallsViewModel, tab_for_index
-from softphone.ui.widgets import PillTabs
+from softphone.ui.widgets import PillTabs, install_edit_shortcuts
 
 log = logging.getLogger(__name__)
 
@@ -138,6 +138,7 @@ class SoftphoneApp:
         self.notebook.enable_traversal()  # Ctrl+Tab / Ctrl+Shift+Tab trocam de aba
         self.notebook.bind("<<NotebookTabChanged>>", self._on_notebook_tab, add="+")
 
+        install_edit_shortcuts(root)
         root.bind("<Escape>", self._escape)
         root.bind("<Control-l>", lambda _e: self._focus_number())
         root.bind("<Control-n>", lambda _e: self._add_contact("", ""))

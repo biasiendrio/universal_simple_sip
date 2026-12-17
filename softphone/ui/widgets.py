@@ -895,6 +895,33 @@ class NumberField(_CanvasBase):
         self.tag_raise(self._bs_win)
 
 
+# ---------------------------------------------------------------- atalhos de edição
+_EDIT_CLASSES = ("Entry", "TEntry", "TCombobox", "Spinbox", "TSpinbox", "Text")
+
+
+def _select_all(event: tk.Event) -> str:
+    w = event.widget
+    try:
+        if isinstance(w, tk.Text):
+            w.tag_add("sel", "1.0", "end-1c")
+            w.mark_set("insert", "end-1c")
+        else:  # Entry, ttk.Entry, Combobox e Spinbox
+            w.selection_range(0, "end")
+            w.icursor("end")
+    except tk.TclError:
+        pass
+    return "break"  # sem isso o Tk move o cursor para o início da linha (Ctrl+A do Emacs)
+
+
+def install_edit_shortcuts(root: tk.Misc) -> None:
+    """Ctrl+A seleciona tudo em campos de texto (Tk no Linux usa Ctrl+A para ir ao início da linha).
+
+    Vale para todas as janelas do mesmo Tk. Copiar, colar e recortar já funcionam por padrão."""
+    for cls in _EDIT_CLASSES:
+        for seq in ("<Control-a>", "<Control-A>"):
+            root.bind_class(cls, seq, _select_all)
+
+
 # ---------------------------------------------------------------- volume e mudo
 class MuteToggle(CanvasButton):
     """Botão de mudo com ícone de alto-falante (``kind="output"``) ou microfone (``"input"``), quadrado e arredondado.
