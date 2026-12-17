@@ -20,12 +20,12 @@ _SHAPES = {"green": "disc", "yellow": "ring", "red": "diamond", "gray": "dash"}
 
 class _Chip(ttk.Frame):
     def __init__(self, master: tk.Misc, on_click: Callable[[AccountRow], None]) -> None:
-        super().__init__(master, style="Chip.TFrame", padding=(theme.px(10), theme.px(4)))
+        super().__init__(master, style="Chip.TFrame", padding=(theme.px(7), theme.px(4)))
         self._row: AccountRow | None = None
         self._on_click = on_click
         self._size = theme.px(12)
         self._dot = tk.Canvas(self, width=self._size, height=self._size, highlightthickness=0, bd=0, bg=theme.palette().surface)
-        self._dot.pack(side="left", padx=(0, theme.px(7)))
+        self._dot.pack(side="left", padx=(0, theme.px(5)))
         self._label = ttk.Label(self, text="", style="Chip.TLabel")
         self._label.pack(side="left")
         for w in (self, self._dot, self._label):
@@ -96,7 +96,7 @@ class StatusBar(ttk.Frame):
     """``on_register(id)`` vem do app (``api.register``)."""
 
     def __init__(self, master: tk.Misc, *, on_register: Callable[[str], None]) -> None:
-        super().__init__(master, style="Status.TFrame", padding=(theme.px(12), theme.px(8)))
+        super().__init__(master, style="Status.TFrame", padding=(theme.px(8), theme.px(8)))
         self._on_register = on_register
         self._chips: dict[str, _Chip] = {}
         self._chips_frame = ttk.Frame(self, style="Status.TFrame")
@@ -127,7 +127,7 @@ class StatusBar(ttk.Frame):
             chip.update_row(row)
             chip.pack_forget()
         for row in rows:
-            self._chips[row.account_id].pack(side="left", padx=(0, theme.px(8)))
+            self._chips[row.account_id].pack(side="left", padx=(0, theme.px(4)))
         if not rows:
             self._message.configure(text="Nenhuma conta configurada (menu Contas)")
 

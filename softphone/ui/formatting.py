@@ -162,8 +162,8 @@ def history_result_text(direction: object, end_reason: object, code: int | None 
     return end_reason_text(key, code)
 
 
-def format_started_at(iso: str, tz: timezone | None = None) -> str:
-    """ISO-8601 UTC -> ``dd/mm/aaaa HH:MM`` no fuso local (ou ``tz``)."""
+def format_started_at(iso: str, tz: timezone | None = None, *, short: bool = False) -> str:
+    """ISO-8601 UTC -> ``dd/mm/aaaa HH:MM`` no fuso local (ou ``tz``); ``short=True`` -> ``dd/mm HH:MM`` (tabelas estreitas)."""
     if not iso:
         return ""
     try:
@@ -172,7 +172,7 @@ def format_started_at(iso: str, tz: timezone | None = None) -> str:
         return iso
     if moment.tzinfo is None:
         moment = moment.replace(tzinfo=timezone.utc)
-    return moment.astimezone(tz).strftime("%d/%m/%Y %H:%M")
+    return moment.astimezone(tz).strftime("%d/%m %H:%M" if short else "%d/%m/%Y %H:%M")
 
 
 def account_endpoint(username: str, domain: str, server: str = "") -> str:

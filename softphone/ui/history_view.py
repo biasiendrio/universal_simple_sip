@@ -49,12 +49,12 @@ class HistoryView(ttk.Frame):
         cols = ("dir", "who", "account", "date", "dur", "result")
         self.tree = ttk.Treeview(table, columns=cols, show="headings", selectmode="browse", height=8)
         for col, text, width in (
-            ("dir", "Tipo", 96), ("who", "Nome / número", 170), ("account", "Conta", 120),
-            ("date", "Data", 110), ("dur", "Duração", 76), ("result", "Resultado", 150),
+            ("dir", "Tipo", 62), ("who", "Nome / número", 76), ("account", "Conta", 48),
+            ("date", "Data", 74), ("dur", "Tempo", 38), ("result", "Resultado", 84),
         ):
             self.tree.heading(col, text=text, anchor="w")
-            # largura inicial enxuta (as colunas esticam em janela larga): o Treeview pede a soma delas e não pode alargar a janela
-            self.tree.column(col, width=px(width) // 2, anchor="w")
+            # larguras para a janela de 440 px (soma 382; a janela não pode alargar); "who" e "result" esticam em janela larga
+            self.tree.column(col, width=px(width), minwidth=px(36), anchor="w", stretch=col in ("who", "result"))
         scroll = ttk.Scrollbar(table, orient="vertical", command=self.tree.yview)
         self.tree.configure(yscrollcommand=scroll.set)
         scroll.pack(side="right", fill="y")
@@ -109,7 +109,7 @@ class HistoryView(ttk.Frame):
                     formatting.history_direction_text(e.direction),
                     formatting.display_name(e.remote_name, e.remote_number),
                     e.account_label or OLD_ACCOUNT,
-                    formatting.format_started_at(e.started_at),
+                    formatting.format_started_at(e.started_at, short=True),
                     formatting.format_duration(e.duration_s),
                     formatting.history_result_text(e.direction, e.end_reason, e.code),
                 ),
