@@ -45,7 +45,7 @@ Toques (`ring`, `ringback`) são gerados em código (`audio/tones.py`); o bipe d
 
 ## Configuração (`config.json`)
 
-- Local: `$SOFTPHONE_HOME` (padrão `~/.config/softphone`). Arquivos: `config.json`, `secrets.json`, banco, `logs/`.
+- Local: `$SOFTPHONE_HOME` (padrão `~/.config/softphone`). Arquivos: `config.json`, `secrets.json`, banco, `logs/` (só existe o trace em disco com o SIP trace ligado).
 - Versão 2; versão maior que 2 falha na carga com mensagem clara. Gravação atômica (arquivo temporário + `os.replace`).
 - Validação com `validate_account`/`validate_app_settings` (máximo de chamadas de 1 a 8, padrão 4). `single_registration` (booleano, padrão `true`; ausente no arquivo = `true`).
 - A senha nunca vai para o `config.json`: fica em `config.secrets` (`account/<id>/password`, uma por conta).

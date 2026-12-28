@@ -40,6 +40,7 @@ class DialpadView(ttk.Frame):
         px = theme.px
         super().__init__(master, padding=(0, px(18), 0, px(16)))
         self._on_call, self._on_dtmf = on_call, on_dtmf
+        self._echo = ""  # tons enviados na chamada e mostrados no campo
         self._on_volume, self._on_mute = on_volume, on_mute
         self.audio = AudioLevelsModel(levels, available=audio_available)
         self._account_ids: list[str | None] = [None]
@@ -81,6 +82,8 @@ class DialpadView(ttk.Frame):
             self._build_audio_row(pad, 7 + i, direction, first=i == 0)
         self._sync_audio()
 
+        self.entry.bind("<Key>", self._window_typed, add="+")
+        self.winfo_toplevel().bind("<Key>", self._window_typed, add="+")
         self.entry.bind("<Return>", lambda _e: self._call())
         self.entry.bind("<KP_Enter>", lambda _e: self._call())
         self.number.trace_add("write", lambda *_a: self._sync_call_button())
@@ -216,6 +219,7 @@ class DialpadView(ttk.Frame):
 
     def _key(self, key: str) -> None:
         if self._on_dtmf(key):
+            self._echo_tone(key)
             return
         self.number.set(DialpadModel.press(self.number.get(), key))
         self.field.focus_number()
@@ -224,6 +228,35 @@ class DialpadView(ttk.Frame):
         """Digitar 0-9 * # com uma tecla ou o Ligar em foco funciona como tocar a tecla."""
         if event.char and event.char in _KEYS:
             self._key(event.char)
+            return "break"  # senão o atalho da janela enviaria o tom de novo
+        return None
+
+    def _window_typed(self, event: tk.Event) -> str | None:
+        """Em chamada, 0-9 * # envia o tom com o foco em qualquer ponto da janela, inclusive no campo do número."""
+        widget = event.widget
+        if not event.char or event.char not in _KEYS or not isinstance(widget, tk.Misc):
+            return None
+        if widget is not self.entry and widget.winfo_class() in ("Entry", "TEntry", "TCombobox", "Text"):
+            return None  # outros campos de texto recebem a digitação normalmente
+        if not self._on_dtmf(event.char):
+            return None
+        self._echo_tone(event.char)
+        return "break"
+
+    def _echo_tone(self, digit: str) -> None:
+        """Mostra no campo os tons enviados na chamada (não é um número para discar)."""
+        if self.number.get() != self._echo:
+            self._echo = ""
+        self._echo = (self._echo + digit)[-20:]
+        self.number.set(self._echo)
+        self.entry.icursor("end")
+        self.entry.xview_moveto(1)
+
+    def clear_echo(self) -> None:
+        """Sem chamada ativa: apaga os tons mostrados (um número digitado à parte fica)."""
+        if self._echo and self.number.get() == self._echo:
+            self.number.set("")
+        self._echo = ""
 
     def _backspace(self) -> None:
         self.number.set(DialpadModel.backspace(self.number.get()))
@@ -231,5 +264,5 @@ class DialpadView(ttk.Frame):
 
     def _call(self) -> None:
         number = self.number.get().strip()
-        if DialpadModel.can_call(number):
+        if number != self._echo and DialpadModel.can_call(number):
             self._on_call(number, self.selected_account_id())

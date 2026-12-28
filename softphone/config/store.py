@@ -74,6 +74,7 @@ def settings_to_dict(s: AppSettings) -> dict[str, Any]:
         "theme": s.theme,
         "ui_font": s.ui_font,
         "digit_font": s.digit_font,
+        "close_to_tray": s.close_to_tray,
     }
 
 
@@ -158,6 +159,9 @@ def settings_from_dict(data: Any) -> AppSettings:
         theme=data["theme"] if data.get("theme") in ("system", "light", "dark") else defaults.theme,
         ui_font=data["ui_font"] if data.get("ui_font") in VALID_FONTS else defaults.ui_font,
         digit_font=data["digit_font"] if data.get("digit_font") in VALID_FONTS else defaults.digit_font,
+        close_to_tray=_coerce(data.get("close_to_tray"), defaults.close_to_tray, "close_to_tray")
+        if "close_to_tray" in data
+        else defaults.close_to_tray,
     )
 
 

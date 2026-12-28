@@ -636,6 +636,7 @@ class SoftphoneService:
             self._settings.theme = s.theme
             self._settings.ui_font = s.ui_font
             self._settings.digit_font = s.digit_font
+            self._settings.close_to_tray = s.close_to_tray
         self.tracer.set_stream(s.sip_trace)
 
         def run() -> None:

@@ -29,7 +29,7 @@ Um telefone SIP para o desktop, no estilo do MicroSIP, escrito só com a bibliot
 - Áudio G.711 (PCMA/PCMU) via `sounddevice`, com reserva por `parec`/`paplay`
 - **Tema** claro, escuro ou do sistema, com a fonte Ubuntu Mono embutida
 - Senhas no **chaveiro do sistema** (ou em arquivo com permissão 0600)
-- **SIP trace** com a autenticação mascarada, para depurar
+- **SIP trace** com a autenticação mascarada, para depurar (desligado por padrão; só grava arquivo quando ligado)
 
 ## Instalação
 

@@ -61,6 +61,8 @@ class AppSettings:
     # Fonte da interface e fonte do número/dígitos: um valor de ``VALID_FONTS``.
     ui_font: str = "inter"
     digit_font: str = "jetbrains_mono"
+    # Windows: o X da janela envia o app para a bandeja (segue registrado). Ignorado fora do Windows.
+    close_to_tray: bool = True
 
 
 # Campos cuja mudança exige reabrir o socket/registro (bloqueados com chamadas ativas).

@@ -87,6 +87,18 @@ def waiting_beep() -> bytes:
     return cadence("waiting")
 
 
+DTMF_ROWS = (697.0, 770.0, 852.0, 941.0)
+DTMF_COLS = (1209.0, 1336.0, 1477.0, 1633.0)
+DTMF_KEYPAD = "123A456B789C*0#D"
+
+
+@lru_cache(maxsize=None)
+def dtmf_beep(digit: str) -> bytes:
+    """Retorno local de 160 ms do dígito enviado (só para quem digita; o par recebe RFC 4733)."""
+    row, col = divmod(DTMF_KEYPAD.index(digit.upper()), 4)
+    return generate_tone((DTMF_ROWS[row], DTMF_COLS[col]), 0.16)
+
+
 def iter_frames(kind: str) -> Iterator[bytes]:
     """Frames de 320 bytes, em ciclo infinito, seguindo a cadência de ``kind``.
 

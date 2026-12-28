@@ -135,7 +135,7 @@ class SerializationTest(unittest.TestCase):
     def test_settings_dict_has_version_2(self):
         d = settings_to_dict(AppSettings(accounts=[acc()]))
         self.assertEqual(d["version"], 2)
-        self.assertEqual(set(d), {"version", "accounts", "default_account_id", "audio", "max_calls", "reject_code", "sip_trace", "single_registration", "theme", "ui_font", "digit_font"})
+        self.assertEqual(set(d), {"version", "accounts", "default_account_id", "audio", "max_calls", "reject_code", "sip_trace", "single_registration", "theme", "ui_font", "digit_font", "close_to_tray"})
 
     def test_settings_roundtrip(self):
         s = AppSettings(accounts=[acc(), acc(id="acc-2", username="2")], default_account_id="acc-2",
@@ -145,6 +145,17 @@ class SerializationTest(unittest.TestCase):
         for a in s.accounts:
             a.password = None
         self.assertEqual(r, s)
+
+    def test_close_to_tray_default_roundtrip_and_validation(self):
+        self.assertTrue(AppSettings().close_to_tray)
+        self.assertTrue(settings_from_dict({"version": 2}).close_to_tray)  # arquivo antigo: padrão ligado
+        d = settings_to_dict(AppSettings(close_to_tray=False))
+        self.assertIs(d["close_to_tray"], False)
+        self.assertFalse(settings_from_dict(json.loads(json.dumps(d))).close_to_tray)
+        self.assertTrue(settings_from_dict({"version": 2, "close_to_tray": None}).close_to_tray)
+        for bad in ("sim", 1, []):
+            with self.assertRaises(ConfigError):
+                settings_from_dict({"version": 2, "close_to_tray": bad})
 
     def test_settings_not_object_and_bad_fields(self):
         for bad in ([], "x", {"version": "2"}, {"version": True}, {"accounts": {}}, {"audio": []},

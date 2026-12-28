@@ -1,7 +1,8 @@
 """``SipTracer``: trace SIP com segredos mascarados (spec v2, §7).
 
 - Buffer circular de 500 linhas, sempre ativo.
-- Arquivo ``<home>/logs/sip-trace.log`` rotativo (1 MB x 5), diretório 0700 e arquivo 0600.
+- Arquivo ``<home>/logs/sip-trace.log`` rotativo (1 MB x 5), diretório 0700 e arquivo 0600, só com o trace
+  ligado (``set_stream(True)``): em uso normal nada é gravado em disco.
 - ``LogLine`` no ``sink`` só quando ``set_stream(True)`` (``AppSettings.sip_trace``).
 - Toda mensagem passa por ``mask_sip_message``; não existe caminho que grave a mensagem crua.
 - Nunca levanta exceção para o chamador.
@@ -157,12 +158,12 @@ class SipTracer:
 
     def _write_files(self, text: str) -> None:
         try:
-            if self._file is None and not self._file_failed:
+            if self._stream and self._file is None and not self._file_failed:
                 from softphone.config.paths import logs_dir
 
                 logs_dir(self.home)  # cria logs/ com 0700
                 self._file = _RotatingFile(self.path, self._max_bytes, self._backups)
-            if self._file is not None:
+            if self._stream and self._file is not None:
                 self._file.write(text)
         except Exception:
             self._file_failed = True

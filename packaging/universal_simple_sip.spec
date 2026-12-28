@@ -21,6 +21,7 @@ for pkg in ("_sounddevice_data",):          # PortAudio embutido na wheel do sou
 hiddenimports = [
     "sounddevice", "keyring", "keyring.backends.Windows", "keyring.backends.fail",
     "win32ctypes.pywin32.pywintypes", "win32ctypes.pywin32.win32cred",
+    "softphone.ui.tray_win32",
 ]
 
 a = Analysis(

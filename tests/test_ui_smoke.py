@@ -9,6 +9,7 @@ from __future__ import annotations
 import os
 import time
 import unittest
+from unittest import mock
 
 try:
     import tkinter as tk
@@ -16,9 +17,38 @@ except Exception:  # Python sem Tk
     tk = None  # type: ignore[assignment]
 
 from softphone.domain.enums import CallState
+from softphone.ui.tray import TrayIcon
 from tests.helpers import app_threads, wait_until
 
 HAS_DISPLAY = bool(os.environ.get("DISPLAY")) and tk is not None
+
+
+class FakeTray(TrayIcon):
+    """Bandeja falsa: registra as chamadas; ``active`` liga com ``start``."""
+
+    def __init__(self, start_ok: bool = True) -> None:
+        self.start_ok = start_ok
+        self.active = False
+        self.statuses: list[tuple] = []
+        self.balloons: list[tuple] = []
+        self.stops = 0
+        self.on_show = self.on_quit = None
+
+    def start(self, root, *, on_show, on_quit, tooltip, icon_state=None) -> bool:
+        self.on_show, self.on_quit = on_show, on_quit
+        self.statuses.append((tooltip, icon_state))
+        self.active = self.start_ok
+        return self.start_ok
+
+    def set_status(self, tooltip, state=None) -> None:
+        self.statuses.append((tooltip, state))
+
+    def balloon(self, title, text) -> None:
+        self.balloons.append((title, text))
+
+    def stop(self) -> None:
+        self.stops += 1
+        self.active = False
 
 
 @unittest.skipUnless(HAS_DISPLAY, "sem DISPLAY/Tk: smoke de UI ignorado")
@@ -100,6 +130,9 @@ class UiSmokeTest(unittest.TestCase):
         self.pump()
         self.assertEqual(len(self.app.calls_vm), 1)
 
+    def test_close_alias_of_quit_app(self):
+        self.assertEqual(self.app.close, self.app.quit_app)
+
     def test_close_stops_service_and_threads(self):
         self.app.close()
         self.assertTrue(self.api._stopped)
@@ -134,7 +167,7 @@ class UiSmokeTest(unittest.TestCase):
         self.assertIn("Discador", self.app.tabs.text)  # rótulo acessível lista as abas e a selecionada
 
     def test_calls_panel_hidden_without_calls_and_visible_with_one(self):
-        self.pump(timeout=0.2)
+        self.show()  # janela escondida não é medida (_fit_height/_update_minsize saem cedo)
         self.assertEqual(self.app.calls_panel.winfo_manager(), "")
         self.connect_call()
         self.assertEqual(self.app.calls_panel.winfo_manager(), "pack")
@@ -194,8 +227,24 @@ class UiSmokeTest(unittest.TestCase):
         self.api.send_dtmf = lambda cid, digit: (sent.append((cid, digit)), original(cid, digit))[1]
         d = self.app.dialpad
         d.keys["7"].invoke()
-        self.assertEqual(sent, [(self.app.calls_vm.active.call_id, "7")])
-        self.assertEqual(d.number.get(), "")
+        call_id = self.app.calls_vm.active.call_id
+        self.assertEqual(sent, [(call_id, "7")])
+        self.assertEqual(d.number.get(), "7")  # o tom aparece na tela
+        d._call()  # Enter não disca os tons
+        self.assertEqual(d.number.get(), "7")
+        self.api.hangup(call_id)
+        self.pump(lambda: d.number.get() == "")
+
+    def test_typing_sends_dtmf_when_connected(self):
+        self.connect_call()
+        sent = []
+        self.api.send_dtmf = lambda _cid, digit: sent.append(digit)
+        d = self.app.dialpad
+        for widget, key in ((d.entry, "1"), (d.call_button, "2"), (d.keys["5"], "3")):
+            self.key_event(widget, f"KeyPress-{key}")
+            self.pump(timeout=0.1)
+        self.assertEqual(sent, ["1", "2", "3"])  # um tom por tecla, sem repetir
+        self.assertEqual(d.number.get(), "123")
 
     def test_dtmf_hook_declines_when_no_connected_active_call(self):
         # sem ativa conectada o discador digita no campo em vez de enviar DTMF
@@ -327,3 +376,105 @@ def theme_px(n):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+@unittest.skipUnless(HAS_DISPLAY, "sem DISPLAY/Tk: smoke de UI ignorado")
+class UiTraySmokeTest(unittest.TestCase):
+    def setUp(self):
+        from softphone.ui.app import SoftphoneApp
+        from softphone.ui.dev_fake import FakeSoftphoneService
+
+        try:
+            self.root = tk.Tk()
+        except tk.TclError as exc:
+            self.skipTest(f"Tk indisponível: {exc}")
+        self.root.withdraw()
+        self.api = FakeSoftphoneService(speed=20.0, autoplay=False)
+        self.api.start()
+        self.tray = FakeTray()
+        self.app = SoftphoneApp(self.root, self.api, demo=True, tray=self.tray)
+        self.addCleanup(self._close)
+
+    def _close(self):
+        try:
+            self.app.quit_app()
+        except tk.TclError:
+            pass
+
+    def pump(self, cond=None, timeout=3.0):
+        end = time.monotonic() + timeout
+        while time.monotonic() < end:
+            self.root.update()
+            if cond is not None and cond():
+                return True
+            time.sleep(0.01)
+        if cond is not None:
+            self.fail("timeout esperando a UI")
+        return True
+
+    def test_tray_started_with_tooltip(self):
+        self.assertTrue(self.tray.active)
+        self.assertIn("Universal Simple SIP", self.tray.statuses[0][0])
+        self.assertEqual(self.tray.on_quit, self.app.quit_app)
+        self.assertEqual(self.tray.on_show, self.app.show_window)
+
+    def test_request_close_hides_without_stopping_service(self):
+        self.root.deiconify()
+        self.root.update()
+        self.app.request_close()
+        self.root.update()
+        self.assertEqual(self.root.state(), "withdrawn")
+        self.assertFalse(self.api._stopped)
+        self.assertEqual(self.tray.stops, 0)
+        self.assertEqual(len(self.tray.balloons), 1)  # aviso uma vez por sessão
+        self.app.show_window()
+        self.root.update()
+        self.assertEqual(self.root.state(), "normal")
+        self.app.request_close()
+        self.assertEqual(len(self.tray.balloons), 1)
+
+    def test_request_close_quits_when_option_off(self):
+        s = self.api.get_app_settings()
+        s.close_to_tray = False
+        self.api.set_app_settings(s)
+        self.app.request_close()
+        self.assertTrue(self.api._stopped)
+        self.assertEqual(self.tray.stops, 1)
+
+    def test_request_close_quits_without_active_tray(self):
+        self.tray.active = False
+        self.app.request_close()
+        self.assertTrue(self.api._stopped)
+
+    def test_quit_app_stops_tray_and_service(self):
+        self.app.quit_app()
+        self.assertTrue(self.api._stopped)
+        self.assertEqual(self.tray.stops, 1)
+        wait_until(lambda: not app_threads(), 2)
+        self.app.quit_app()  # idempotente
+        self.assertEqual(self.tray.stops, 1)
+
+    def test_incoming_call_with_hidden_window_shows_it(self):
+        self.app.hide_to_tray()
+        with mock.patch.object(self.app, "show_window", wraps=self.app.show_window) as show:
+            self.api.simulate_incoming("3000", "Maria")
+            self.pump(lambda: show.called)
+        self.assertEqual(self.root.state(), "normal")
+        self.assertTrue(any(t == "Chamada recebida" for t, _ in self.tray.balloons))
+
+    def test_geometry_unchanged_while_hidden(self):
+        self.root.deiconify()
+        self.root.update()
+        self.app.hide_to_tray()
+        before = self.root.geometry()
+        self.app._fit_height()
+        self.app._update_minsize()
+        self.assertEqual(self.root.geometry(), before)
+
+    def test_tooltip_follows_registration_and_calls(self):
+        self.pump()
+        self.app._sync_tray()
+        base = self.tray.statuses[-1][0]
+        self.app.place_call("1002")
+        self.pump(lambda: self.tray.statuses[-1][0] != base)
+        self.assertIn("em chamada", self.tray.statuses[-1][0])

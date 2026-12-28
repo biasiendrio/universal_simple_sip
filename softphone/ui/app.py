@@ -39,6 +39,7 @@ from softphone.ui.log_window import LogWindow
 from softphone.ui.menubar import MenuBar
 from softphone.ui.settings_dialog import SettingsDialog
 from softphone.ui.status_bar import StatusBar
+from softphone.ui.tray import TrayIcon, create_tray, summarize, tooltip_text
 from softphone.ui.viewmodel import TABS, AccountsViewModel, CallsViewModel, tab_for_index
 from softphone.ui.widgets import PillTabs, install_edit_shortcuts
 
@@ -87,8 +88,14 @@ class LogSink:
 
 
 class SoftphoneApp:
-    def __init__(self, root: tk.Tk, api, *, demo: bool = False, log_sink: LogSink | None = None) -> None:
+    def __init__(
+        self, root: tk.Tk, api, *, demo: bool = False, log_sink: LogSink | None = None, tray: TrayIcon | None = None,
+    ) -> None:
         self.root, self.api, self.demo = root, api, demo
+        self.tray: TrayIcon = tray if tray is not None else create_tray()  # NullTray fora do Windows
+        self._tray_tip: tuple | None = None  # último (texto, estado) enviado à bandeja
+        self._tray_balloon_shown = False
+        self._hidden_windows: list[tk.Misc] = []  # diálogos escondidos junto com a janela principal
         self._log_sink = log_sink
         self.calls_vm = CallsViewModel()
         self.accounts_vm = AccountsViewModel()
@@ -142,12 +149,12 @@ class SoftphoneApp:
         root.bind("<Escape>", self._escape)
         root.bind("<Control-l>", lambda _e: self._focus_number())
         root.bind("<Control-n>", lambda _e: self._add_contact("", ""))
-        root.bind("<Control-q>", lambda _e: self.close())
+        root.bind("<Control-q>", lambda _e: self.quit_app())
         root.bind("<Control-comma>", lambda _e: self.open_settings())
         root.bind("<F10>", lambda _e: self.menubar.post(0))
         for i, view in enumerate((self.dialpad, self.history_view, self.contacts_view), start=1):
             root.bind(f"<Control-Key-{i}>", lambda _e, v=view: self._select_tab(v))
-        root.protocol("WM_DELETE_WINDOW", self.close)
+        root.protocol("WM_DELETE_WINDOW", self.request_close)
         self.reload_accounts()
         self.calls_vm.load(api.list_calls())
         self.calls_panel.refresh()
@@ -156,6 +163,7 @@ class SoftphoneApp:
         root.after_idle(self._fit_height)
         root.after_idle(self._update_minsize)
         self._poll_job = root.after(POLL_MS, self._poll)
+        self._start_tray()
 
     def _audio_available(self) -> bool:
         try:
@@ -212,9 +220,17 @@ class SoftphoneApp:
         self.root.after_idle(self._update_minsize)
         self.root.after_idle(self._fit_height)
 
+    def _withdrawn(self) -> bool:
+        try:
+            return self.root.state() == "withdrawn"
+        except tk.TclError:
+            return True
+
     def _update_minsize(self) -> None:
         """Altura mínima = a de 620 px de design ou o que o discador pede com as teclas no tamanho mínimo (volume e mudo
         ocupam ~90 px a mais); nunca passa da tela."""
+        if self._withdrawn():
+            return  # escondida (bandeja): as medidas não valem; show_window refaz
         try:
             self.root.update_idletasks()
             need = self.root.winfo_reqheight() - self.dialpad.shrinkable_height()
@@ -225,6 +241,8 @@ class SoftphoneApp:
 
     def _fit_height(self) -> None:
         """Cresce a janela (nunca encolhe) em altura e largura quando o conteúdo pede mais, p. ex. fonte maior ou várias chamadas."""
+        if self._withdrawn():
+            return
         try:
             self.root.update_idletasks()
             width, height = self.root.winfo_width(), self.root.winfo_height()
@@ -243,7 +261,7 @@ class SoftphoneApp:
         self.menubar.pack(side="top", fill="x")
         ttk.Separator(self.root).pack(side="top", fill="x")
         file_menu = self.menubar.add_menu("Arquivo", 0)
-        file_menu.add_command(label="Sair", command=self.close, accelerator="Ctrl+Q")
+        file_menu.add_command(label="Sair", command=self.quit_app, accelerator="Ctrl+Q")
         accounts_menu = self.menubar.add_menu("Contas", 0)
         accounts_menu.add_command(label="Gerenciar contas...", command=self.open_accounts)
         accounts_menu.add_separator()
@@ -279,6 +297,7 @@ class SoftphoneApp:
         if active is None:
             return False
         self.api.send_dtmf(active.call_id, digit)
+        self.status_bar.show_message(f"Tom enviado: {digit}")
         return True
 
     def _escape(self, _event: tk.Event) -> None:
@@ -320,6 +339,7 @@ class SoftphoneApp:
 
     def _refresh_account_views(self) -> None:
         self.status_bar.set_rows(self.accounts_vm.rows)
+        self._sync_tray()
         self.dialpad.set_accounts(self.accounts_vm.rows)
         if self._accounts_dialog is not None and self._accounts_dialog.winfo_exists():
             self._accounts_dialog.refresh()
@@ -348,8 +368,11 @@ class SoftphoneApp:
             self.calls_vm.apply(event)
             self.calls_panel.refresh()
             self._sync_calls_panel()
+            if self.calls_vm.active_connected is None:
+                self.dialpad.clear_echo()
             self._update_minsize()
             self._fit_height()
+            self._sync_tray()
             if isinstance(event, IncomingCall):
                 self._notify_incoming(event)
             elif event.state == CallState.ENDED and event.reason and event.end_reason is not None:
@@ -393,14 +416,100 @@ class SoftphoneApp:
     def _notify_incoming(self, event: IncomingCall) -> None:
         try:
             self.root.bell()
-            if self.root.state() == "iconic":
-                self.root.deiconify()
+        except tk.TclError:
+            pass
+        hidden = self._withdrawn()
+        try:
+            if hidden or self.root.state() == "iconic":
+                self.show_window()
+            else:
+                self.root.lift()
+        except tk.TclError:
+            pass
+        if hidden and self.tray.active:  # reserva: o Windows pode negar o foco; o balão avisa mesmo assim
+            who = event.remote_name or event.remote_number or "número desconhecido"
+            self.tray.balloon("Chamada recebida", who)
+
+    # ---------------------------------------------------------------- bandeja
+    def _start_tray(self) -> None:
+        try:
+            tip, state = self._tray_status()
+            self.tray.start(self.root, on_show=self.show_window, on_quit=self.quit_app, tooltip=tip, icon_state=state)
+            self._tray_tip = (tip, state)
+        except Exception:
+            log.exception("Falha ao iniciar a bandeja")
+
+    def _tray_status(self):
+        rows = self.accounts_vm.rows
+        state = summarize(rows)
+        incoming = sum(1 for i in self.calls_vm.rows if i.state == CallState.INCOMING)
+        return tooltip_text(state, rows, incoming=incoming, in_call=len(self.calls_vm)), state
+
+    def _sync_tray(self) -> None:
+        """Atualiza a dica da bandeja (só se mudou); sem efeito quando não há bandeja."""
+        if self._closing or not self.tray.active:
+            return
+        status = self._tray_status()
+        if status != self._tray_tip:
+            self._tray_tip = status
+            self.tray.set_status(*status)
+
+    def request_close(self) -> None:
+        """X da janela: vai para a bandeja se ela existe e a opção está ligada; senão encerra."""
+        try:
+            to_tray = bool(self.api.get_app_settings().close_to_tray)
+        except Exception:
+            to_tray = True
+        if self.tray.active and to_tray and not self._closing:
+            self.hide_to_tray()
+        else:
+            self.quit_app()
+
+    def hide_to_tray(self) -> None:
+        """Esconde a janela e os diálogos abertos; o serviço continua registrado."""
+        self._hidden_windows = []
+        try:
+            for child in self.root.winfo_children():
+                if isinstance(child, tk.Toplevel) and child.state() == "normal":
+                    child.withdraw()
+                    self._hidden_windows.append(child)
+            self.root.withdraw()
+        except tk.TclError:
+            return
+        if not self._tray_balloon_shown and self.tray.active:
+            self._tray_balloon_shown = True
+            self.tray.balloon(APP_NAME, "O aplicativo continua em execução na bandeja.")
+
+    def show_window(self) -> None:
+        """Traz a janela (e os diálogos escondidos com ela) para a frente, vinda da bandeja ou minimizada."""
+        if self._closing:
+            return
+        try:
+            self.root.deiconify()
+            for win in self._hidden_windows:
+                try:
+                    if win.winfo_exists():
+                        win.deiconify()
+                except tk.TclError:
+                    pass
+            self._hidden_windows = []
             self.root.lift()
+            self.root.attributes("-topmost", True)  # foco no Windows: sobe, e volta ao normal logo depois
+            self.root.after_idle(lambda: self._clear_topmost())
+            self.root.focus_force()
+            self.root.after_idle(self._update_minsize)
+            self.root.after_idle(self._fit_height)
+        except tk.TclError:
+            pass
+
+    def _clear_topmost(self) -> None:
+        try:
+            self.root.attributes("-topmost", False)
         except tk.TclError:
             pass
 
     # ---------------------------------------------------------------- encerramento
-    def close(self) -> None:
+    def quit_app(self) -> None:
         if self._closing:
             return
         self._closing = True
@@ -409,6 +518,10 @@ class SoftphoneApp:
                 self.root.after_cancel(self._poll_job)
             except tk.TclError:
                 pass
+        try:
+            self.tray.stop()
+        except Exception:
+            log.exception("Falha ao remover o ícone da bandeja")
         self.root.withdraw()  # a janela some antes; stop() pode bloquear até stop_timeout
         self.root.update_idletasks()
         try:
@@ -419,6 +532,8 @@ class SoftphoneApp:
             self._log_sink.close()
         self.root.destroy()
 
+    close = quit_app  # nome antigo (testes e chamadores externos)
+
 
 def run(api, *, demo: bool = False, log_sink: LogSink | None = None) -> int:
     """Cria a janela, roda o mainloop e devolve o código de saída."""
@@ -427,7 +542,7 @@ def run(api, *, demo: bool = False, log_sink: LogSink | None = None) -> int:
     try:
         root.mainloop()
     except KeyboardInterrupt:
-        app.close()
+        app.quit_app()
     return 0
 
 

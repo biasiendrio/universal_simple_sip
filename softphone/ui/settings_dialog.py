@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import dataclasses
 import logging
+import sys
 import threading
 import tkinter as tk
 from tkinter import messagebox, ttk
@@ -49,6 +50,7 @@ class SettingsDialog(tk.Toplevel):
         self.reject_code = tk.StringVar(value=str(app.reject_code))
         self.sip_trace = tk.BooleanVar(value=app.sip_trace)
         self.single_registration = tk.BooleanVar(value=app.single_registration)
+        self.close_to_tray = tk.BooleanVar(value=app.close_to_tray)
         self._saved_audio = audio
         self.theme_name = tk.StringVar(value=dict(THEMES).get(app.theme, "Sistema"))
         self.ui_font_name = tk.StringVar(value=dict(FONTS).get(app.ui_font, "Sistema"))
@@ -79,19 +81,22 @@ class SettingsDialog(tk.Toplevel):
         ttk.Checkbutton(body, text="Registrar apenas uma conta por vez", variable=self.single_registration).grid(row=12, column=1, sticky="w", pady=px(5))
         ttk.Label(body, text="Clique numa conta na barra de status para registrá-la.", style="Small.TLabel").grid(row=13, column=1, sticky="w")
 
-        ttk.Separator(body).grid(row=14, column=0, columnspan=2, sticky="ew", pady=px(14))
-        ttk.Label(body, text="APARÊNCIA", style="Section.TLabel").grid(row=15, column=0, columnspan=2, sticky="w", pady=(0, px(2)))
-        ttk.Label(body, text="Tema").grid(row=16, column=0, **label_pad)
-        ttk.Combobox(body, textvariable=self.theme_name, values=[n for _, n in THEMES], state="readonly", width=18).grid(row=16, column=1, sticky="w", pady=px(5))
-        ttk.Label(body, text="Fonte da interface").grid(row=17, column=0, **label_pad)
-        ttk.Combobox(body, textvariable=self.ui_font_name, values=[n for _, n in FONTS], state="readonly", width=18).grid(row=17, column=1, sticky="w", pady=px(5))
-        ttk.Label(body, text="Fonte do número e dos dígitos").grid(row=18, column=0, **label_pad)
-        ttk.Combobox(body, textvariable=self.digit_font_name, values=[n for _, n in FONTS], state="readonly", width=18).grid(row=18, column=1, sticky="w", pady=px(5))
+        if sys.platform == "win32":  # a bandeja só existe no Windows
+            ttk.Checkbutton(body, text="Fechar (X) envia o app para a bandeja", variable=self.close_to_tray).grid(row=14, column=1, sticky="w", pady=px(5))
+
+        ttk.Separator(body).grid(row=15, column=0, columnspan=2, sticky="ew", pady=px(14))
+        ttk.Label(body, text="APARÊNCIA", style="Section.TLabel").grid(row=16, column=0, columnspan=2, sticky="w", pady=(0, px(2)))
+        ttk.Label(body, text="Tema").grid(row=17, column=0, **label_pad)
+        ttk.Combobox(body, textvariable=self.theme_name, values=[n for _, n in THEMES], state="readonly", width=18).grid(row=17, column=1, sticky="w", pady=px(5))
+        ttk.Label(body, text="Fonte da interface").grid(row=18, column=0, **label_pad)
+        ttk.Combobox(body, textvariable=self.ui_font_name, values=[n for _, n in FONTS], state="readonly", width=18).grid(row=18, column=1, sticky="w", pady=px(5))
+        ttk.Label(body, text="Fonte do número e dos dígitos").grid(row=19, column=0, **label_pad)
+        ttk.Combobox(body, textvariable=self.digit_font_name, values=[n for _, n in FONTS], state="readonly", width=18).grid(row=19, column=1, sticky="w", pady=px(5))
 
         self.error = ttk.Label(body, text="", style="Error.TLabel", wraplength=px(440), justify="left")
-        self.error.grid(row=19, column=0, columnspan=2, sticky="w", pady=(px(4), 0))
+        self.error.grid(row=20, column=0, columnspan=2, sticky="w", pady=(px(4), 0))
         buttons = ttk.Frame(body)
-        buttons.grid(row=20, column=0, columnspan=2, sticky="e", pady=(px(16), 0))
+        buttons.grid(row=21, column=0, columnspan=2, sticky="e", pady=(px(16), 0))
         RoundButton(buttons, text="Cancelar", command=self.destroy).pack(side="left", padx=(0, px(2)))
         RoundButton(buttons, text="Salvar", style="Accent.TButton", command=self._save).pack(side="left")
         self.bind("<Escape>", lambda _e: self.destroy())
@@ -155,6 +160,7 @@ class SettingsDialog(tk.Toplevel):
                     current, audio=audio, max_calls=max_calls,
                     reject_code=int(self.reject_code.get()), sip_trace=bool(self.sip_trace.get()),
                     single_registration=bool(self.single_registration.get()),
+                    close_to_tray=bool(self.close_to_tray.get()) if sys.platform == "win32" else current.close_to_tray,
                     theme=next((k for k, n in THEMES if n == self.theme_name.get()), "system"),
                     ui_font=self._font_key(self.ui_font_name.get()),
                     digit_font=self._font_key(self.digit_font_name.get()),

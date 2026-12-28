@@ -21,6 +21,7 @@ from typing import Any
 
 from softphone.audio.base import AudioBackend
 from softphone.config.models import AppSettings, AudioSettings
+from softphone.audio.tones import dtmf_beep
 from softphone.core.events import AudioFailure, AudioLevels, DtmfReceived, TransferFailed
 from softphone.core.media import MODE_ATTACHED, MODE_DETACHED, MODE_RECVONLY, MediaStream
 from softphone.core.rtp_ports import PortExhausted, RtpPortAllocator
@@ -888,6 +889,7 @@ class CallSession:
                 self._dtmf_warned = True
                 self._failure("O outro lado não oferece telephone-event (DTMF RFC 2833)")
             return False
+        self.inject_tone(dtmf_beep(digit))
         return True
 
     @property

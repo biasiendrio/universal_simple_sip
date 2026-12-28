@@ -246,6 +246,7 @@ class AccountApiTest(E2ECase):
 class TraceE2ETest(E2ECase):
     def test_e07_trace_masks_auth_everywhere_and_server_saw_real_response(self):
         srv, aid = self.one_account()
+        self.svc.set_sip_trace(True)
         cid = self.svc.call("100", aid)
         self.wait_call_state(cid, S.CONNECTED)
         self.svc.hangup(cid)

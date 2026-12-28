@@ -75,6 +75,10 @@ class FormatTest(TracerCase):
 
 
 class MaskingTest(TracerCase):
+    def setUp(self):
+        super().setUp()
+        self.t.set_stream(True)  # o arquivo só é gravado com o trace ligado
+
     def everywhere(self) -> dict[str, str]:
         err = io.StringIO()
         self.t.set_stderr(True)
@@ -152,6 +156,10 @@ class BufferTest(TracerCase):
 
 
 class FileTest(TracerCase):
+    def setUp(self):
+        super().setUp()
+        self.t.set_stream(True)  # o arquivo só é gravado com o trace ligado
+
     def test_file_and_dir_permissions(self):
         self.t.event("x")
         self.assertEqual(stat.S_IMODE(self.t.path.stat().st_mode), 0o600)
@@ -165,14 +173,17 @@ class FileTest(TracerCase):
         self.assertEqual(stat.S_IMODE(self.t.path.stat().st_mode), 0o600)
         self.assertIn("antigo", self.file_text())  # append
 
-    def test_every_message_written_to_file_even_when_stream_off(self):
+    def test_nothing_written_to_disk_when_trace_off(self):
+        self.t.set_stream(False)
         self.t.message("SEND", "a", None, None, REGISTER)
-        self.assertIn("REGISTER sip:pbx.test", self.file_text())
-        self.assertEqual(self.sunk, [])
+        self.t.event("x")
+        self.assertFalse(self.t.path.parent.exists())
+        self.assertGreater(len(self.t.get_buffer()), 0)  # a janela do trace continua mostrando
 
     def test_rotation_1mb_scaled_down(self):
         t = SipTracer(self.home / "rot", clock=self.clock, max_bytes=300, backups=3)
         self.addCleanup(t.close)
+        t.set_stream(True)
         for i in range(40):
             t.event("x" * 60 + str(i))
         names = sorted(p.name for p in t.path.parent.iterdir())
@@ -187,6 +198,7 @@ class FileTest(TracerCase):
     def test_rotation_drops_beyond_backups(self):
         t = SipTracer(self.home / "rot2", clock=self.clock, max_bytes=200, backups=2)
         self.addCleanup(t.close)
+        t.set_stream(True)
         for i in range(60):
             t.event("y" * 80)
         self.assertEqual(len(list(t.path.parent.iterdir())), 3)
@@ -196,6 +208,7 @@ class FileTest(TracerCase):
         blocker = self.home / "bloq"
         blocker.write_text("arquivo no lugar do diretório home")
         t = SipTracer(blocker, clock=self.clock)
+        t.set_stream(True)
         t.event("ok")
         t.message("SEND", "a", None, None, REGISTER)
         self.assertGreater(len(t.get_buffer()), 0)
@@ -259,6 +272,7 @@ class StreamTest(TracerCase):
         self.assertEqual(err2.getvalue(), "")
 
     def test_extra_file_set_replace_and_unset(self):
+        self.t.set_stream(True)
         a, b = self.home / "a.log", self.home / "b.log"
         self.t.set_extra_file(a)
         self.t.event("um")
@@ -279,6 +293,10 @@ class StreamTest(TracerCase):
 
 
 class RobustnessTest(TracerCase):
+    def setUp(self):
+        super().setUp()
+        self.t.set_stream(True)  # o arquivo só é gravado com o trace ligado
+
     def test_garbage_input_never_raises(self):
         for raw in (b"\xff\xfe\x00binary", "", b"", "Authorization: \r\n", "\x00" * 10, None):
             self.t.message("SEND", "a", None, None, raw)  # type: ignore[arg-type]
