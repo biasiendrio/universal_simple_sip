@@ -10,7 +10,7 @@
 ![Plataformas](https://img.shields.io/badge/Linux%20%7C%20Windows%20%7C%20macOS-lightgrey)
 ![Interface](https://img.shields.io/badge/interface-Tkinter-informational)
 ![Licença](https://img.shields.io/badge/licença-GPL--3.0-blue)
-![Versão](https://img.shields.io/badge/versão-0.7.0-green)
+![Versão](https://img.shields.io/badge/versão-1.0.0-green)
 
 </div>
 
@@ -38,9 +38,28 @@ Um telefone SIP para o desktop, no estilo do MicroSIP, escrito só com a bibliot
 Baixe o `.deb` na página de [Releases](../../releases) e instale:
 
 ```bash
-sudo apt install ./softphone-sip_0.7.0_all.deb
+sudo apt install ./softphone-sip_1.0.0_all.deb
 softphone
 ```
+
+### Linux (Fedora/RHEL/openSUSE)
+
+Baixe o `.rpm` na página de [Releases](../../releases) e instale. No Fedora ou RHEL 10:
+
+```bash
+sudo dnf install ./softphone-sip-1.0.0-1.noarch.rpm
+softphone
+```
+
+No openSUSE (o pacote não é assinado, daí a opção):
+
+```bash
+sudo zypper install --allow-unsigned-rpm ./softphone-sip-1.0.0-1.noarch.rpm
+softphone
+```
+
+Precisa de Python 3.10+ no sistema: RHEL 9 e openSUSE Leap 15.6 não são atendidos.
+Para gerar o `.rpm` você mesmo: `bash packaging/build_rpm.sh` (usa `rpmbuild` ou, na falta dele, o docker).
 
 ### Windows
 

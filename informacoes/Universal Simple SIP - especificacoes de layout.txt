@@ -1,0 +1,140 @@
+UNIVERSAL SIMPLE SIP - ESPECIFICAÇÕES DE LAYOUT
+Tela: Discador (modo escuro e modo claro)
+==================================================================
+
+1. JANELA E ESTRUTURA
+------------------------------------------------------------------
+Tamanho da janela ............ 440 x 840 px
+Cantos da janela ............. 14 px
+Barra de título .............. 44 px de altura (padding 0 12px 0 16px)
+Conteúdo ..................... padding 18px em cima, 24px nas laterais, 16px embaixo
+Espaço entre blocos .......... 16 px
+Barra de contas (rodapé) ..... padding 10px 16px, etiquetas com 6px de espaço
+
+Ordem dos blocos, de cima para baixo:
+  1. Barra de título (ícone 22px, nome do app, minimizar, fechar)
+  2. Linha de conta: seletor da conta ativa + botão Contas + botão Menu
+  3. Abas: Discador | Histórico | Contatos
+  4. Status: "Sem chamadas no momento"
+  5. Campo do número com botão Apagar dentro
+  6. Linha "Conta" com select
+  7. Teclado 3 x 4
+  8. Botão Ligar
+  9. Rodapé com as contas e o status de registro
+
+2. MEDIDAS DOS COMPONENTES
+------------------------------------------------------------------
+Seletor da conta ativa ....... 44 px de altura, cantos 12 px
+Botões de ícone (Contas/Menu)  44 x 44 px, cantos 12 px
+Seletor de abas .............. padding 4px, cantos 12 px; cada aba 36 px, cantos 9 px
+Campo do número .............. 72 px de altura, cantos 14 px
+Botão Apagar ................. 48 x 48 px, cantos 10 px
+Select de conta .............. 40 px de altura, cantos 10 px
+Teclas ....................... 62 px de altura, cantos 16 px, 10 px de espaço
+Botão Ligar .................. 64 px de altura, padding lateral 40 px, cantos 32 px (pílula)
+Etiquetas de conta ........... padding 5px 10px, cantos 999 px, ponto de 7 px
+Ponto de status (topo) ....... 8 px, com anel de 3 px
+
+3. TIPOGRAFIA
+------------------------------------------------------------------
+Interface .................... Inter (400, 500, 600, 700)
+Número e dígitos ............. JetBrains Mono (500, 700)
+Número digitado .............. 24 px, peso 500
+Dígitos do teclado ........... 24 px, peso 500
+Letras do teclado (ABC...) ... 10 px, peso 600, espaçamento 0.12em
+Abas, seletor, select ........ 14 px
+Botão Ligar .................. 17 px, peso 700
+Status e rótulos ............. 13 px
+Título da janela ............. 13 px, peso 600
+Etiquetas do rodapé .......... 12 px
+
+4. CORES - MODO ESCURO
+------------------------------------------------------------------
+Fundos e superfícies
+  Fundo da janela ................................ #0F1512
+  Barra de título, rodapé e campo do número ...... #0B100D
+  Superfície (teclas, seletor, botões, select) ... #161F19
+  Fundo do seletor de abas ....................... #131B16
+  Aba ativa ...................................... #22301F
+  Tecla com o mouse em cima ...................... #1E2B22
+  Tecla pressionada .............................. #26382B
+
+Bordas
+  Borda padrão (janela, campo, botões, select) ... #243328
+  Borda das teclas e do seletor de abas .......... #1F2C23
+  Divisória da barra de título e do rodapé ....... #1C2820
+
+Texto
+  Texto principal ................................ #E8F2E4
+  Dígitos e número digitado ...................... #F2FAEE
+  Texto secundário (rótulos, abas inativas) ...... #8FA68A
+  Letras do teclado .............................. #7E957A
+  Título da janela e ícones ...................... #C9D8C4
+  Texto da aba ativa ............................. #B8F26E
+
+Destaque e status
+  Verde de destaque (Ligar, logo) ................ #8AE234
+  Texto e ícone do botão Ligar ................... #0B140D
+  Sombra do botão Ligar .......................... rgba(138,226,52,0.25), 0 8px 24px
+  Ponto "registrado" ............................. #8AE234, anel #22401F
+
+Etiquetas do rodapé
+  Registrada ..... fundo #17261A, texto #C9E8B4, ponto #8AE234
+  Não registrada . fundo #161C18, texto #8FA68A, ponto vazado com borda #6B7F67
+
+5. CORES - MODO CLARO
+------------------------------------------------------------------
+Fundos e superfícies
+  Fundo da janela ................................ #F6F9F4
+  Barra de título e rodapé ....................... #EEF3EA
+  Campo do número ................................ #FFFFFF
+  Superfície (teclas, seletor, botões, select) ... #FFFFFF
+  Fundo do seletor de abas ....................... #EAF0E6
+  Aba ativa ...................................... #FFFFFF
+  Tecla com o mouse em cima ...................... #F0F5EC
+  Tecla pressionada .............................. #E3EDDC
+
+Bordas
+  Borda padrão (janela, campo, botões, select) ... #D3DECD
+  Borda das teclas e do seletor de abas .......... #E1E9DC
+  Divisória da barra de título e do rodapé ....... #E3EADF
+
+Texto
+  Texto principal ................................ #13201A
+  Dígitos e número digitado ...................... #0B140D
+  Texto secundário (rótulos, abas inativas) ...... #5A6E55
+  Letras do teclado .............................. #6B7F67
+  Título da janela e ícones ...................... #33443A
+  Texto da aba ativa ............................. #2F7A12
+
+Destaque e status
+  Verde de destaque (Ligar, logo) ................ #8AE234
+  Texto e ícone do botão Ligar ................... #0B140D
+  Sombra do botão Ligar .......................... rgba(91,179,24,0.3), 0 8px 24px
+  Ponto "registrado" ............................. #4E9F12, anel #DFF3CC
+
+Etiquetas do rodapé
+  Registrada ..... fundo #E4F4D6, texto #2F5E14, ponto #4E9F12
+  Não registrada . fundo #FFFFFF, texto #5A6E55, ponto vazado com borda #8A9B86
+
+Observação: no modo claro o ponto de status usa #4E9F12 em vez de
+#8AE234, porque o verde claro some sobre fundo branco. O botão Ligar
+continua #8AE234 com texto escuro, que tem bom contraste.
+
+6. LOGO
+------------------------------------------------------------------
+Quadrado ..................... #8AE234, cantos 108 px em 440 px (cerca de 24,5%)
+Círculo do globo ............. #0B140D
+Linhas do globo (negativo) ... #8AE234
+Telefone ..................... #8AE234, com margem #0B140D que corta as linhas
+Abaixo de 64 px .............. usar só o círculo escuro e o telefone, sem as linhas
+
+7. ESTADOS E COMPORTAMENTO
+------------------------------------------------------------------
+- Teclas: mudam de cor no hover e ao pressionar (cores acima).
+- Abas: a ativa tem fundo próprio e texto em verde; as outras ficam transparentes.
+- Apagar: remove o último dígito.
+- Número digitado: até 20 caracteres, centralizado.
+- Histórico e Contatos vazios: ícone de relógio e mensagem centralizada
+  ("Nenhuma chamada no histórico" / "Nenhum contato salvo").
+- Alvos de clique com no mínimo 44 px de altura.

@@ -1,5 +1,5 @@
 name: build
-# Gera o .exe (Windows) e o .deb (Ubuntu). Rode em Actions > build > Run workflow, ou crie uma tag v*.
+# Gera o .exe (Windows), o .deb (Ubuntu/Debian) e o .rpm (Fedora/RHEL/openSUSE). Rode em Actions > build > Run workflow, ou crie uma tag v*.
 # O .dmg (macOS) não é gerado aqui: o runner macOS demora e falha por falta de máquina; gere num Mac com packaging/build_mac.sh.
 on:
   workflow_dispatch:
@@ -39,11 +39,24 @@ jobs:
           name: softphone-sip-deb
           path: dist/*.deb
 
+  linux-rpm:
+    if: github.event_name != 'workflow_dispatch' || inputs.platform == 'all' || inputs.platform == 'linux'
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y rpm
+      - run: bash packaging/build_rpm.sh
+      - run: bash packaging/test_rpm.sh dist/*.rpm
+      - uses: actions/upload-artifact@v4
+        with:
+          name: softphone-sip-rpm
+          path: dist/*.rpm
+
   release:
     # Só em tag v*: junta os binários dos jobs que deram certo e cria um RASCUNHO de Release (você revisa e publica).
     # Roda mesmo se um dos jobs falhar, desde que haja ao menos um binário.
-    if: ${{ always() && startsWith(github.ref, 'refs/tags/v') && (needs.windows-exe.result == 'success' || needs.linux-deb.result == 'success') }}
-    needs: [windows-exe, linux-deb]
+    if: ${{ always() && startsWith(github.ref, 'refs/tags/v') && (needs.windows-exe.result == 'success' || needs.linux-deb.result == 'success' || needs.linux-rpm.result == 'success') }}
+    needs: [windows-exe, linux-deb, linux-rpm]
     runs-on: ubuntu-latest
     permissions:
       contents: write

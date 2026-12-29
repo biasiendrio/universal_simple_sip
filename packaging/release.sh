@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Publica uma versão: confere o repositório, roda os testes, sobe a versão, gera o .deb local, faz o commit e a tag e
-# envia tudo ao GitHub. A tag vX.Y.Z dispara o workflow "build", que gera .exe, .deb e .dmg e cria um RASCUNHO de Release.
+# Publica uma versão: confere o repositório, roda os testes, sobe a versão, gera o .deb e o .rpm locais, faz o commit e a
+# tag e envia tudo ao GitHub. A tag vX.Y.Z dispara o workflow "build", que gera .exe, .deb e .rpm e cria um RASCUNHO de Release.
 #
 # Uso:   bash packaging/release.sh X.Y.Z [--dry-run] [--skip-tests] [--yes]
 #   --dry-run     só confere e mostra o que faria, sem alterar nada
@@ -24,7 +24,7 @@ for arg in "$@"; do
     --dry-run) DRY=1 ;;
     --skip-tests) SKIP_TESTS=1 ;;
     --yes) YES=1 ;;
-    -h|--help) sed -n '2,14p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,12p' "$0"; exit 0 ;;
     -*) echo "opção desconhecida: $arg" >&2; exit 2 ;;
     *) VERSION="$arg" ;;
   esac
@@ -64,13 +64,18 @@ if [ "$CURRENT" = "$VERSION" ]; then
 else
   say "Subindo a versão $CURRENT -> $VERSION"
   run sed -i "s/^__version__ = \".*\"/__version__ = \"$VERSION\"/" softphone/__init__.py
-  run sed -i -E "s/versão-[0-9]+\.[0-9]+\.[0-9]+-green/versão-$VERSION-green/; s/softphone-sip_[0-9]+\.[0-9]+\.[0-9]+_all\.deb/softphone-sip_${VERSION}_all.deb/" README.md
+  run sed -i -E "s/versão-[0-9]+\.[0-9]+\.[0-9]+-green/versão-$VERSION-green/; s/softphone-sip_[0-9]+\.[0-9]+\.[0-9]+_all\.deb/softphone-sip_${VERSION}_all.deb/; s/softphone-sip-[0-9]+\.[0-9]+\.[0-9]+-1\.noarch\.rpm/softphone-sip-${VERSION}-1.noarch.rpm/g" README.md
   run git add softphone/__init__.py README.md
   run git commit -q -m "Versão $VERSION"
 fi
 
 say "Gerando o .deb local"
 run bash packaging/build_deb.sh
+
+# o .rpm local precisa de rpmbuild ou docker; a falha aqui não impede a release (o CI gera o dele)
+say "Gerando o .rpm local"
+RPM_OK=1
+run bash packaging/build_rpm.sh || { RPM_OK=0; echo "AVISO: não gerei o .rpm local; a release segue (o CI gera o .rpm)." >&2; }
 
 say "Criando a tag $TAG"
 run git tag -a "$TAG" -m "Versão $VERSION"
@@ -93,3 +98,4 @@ echo "  1. Acompanhe o build:   $REPO_URL/actions"
 echo "  2. Quando terminar, o rascunho da Release aparece em: $REPO_URL/releases"
 echo "  3. Revise os arquivos anexados e clique em Publicar."
 echo "  .deb local para instalar: sudo apt install \"$ROOT/dist/softphone-sip_${VERSION}_all.deb\""
+if [ "$RPM_OK" = 1 ]; then echo "  .rpm local (Fedora/RHEL/openSUSE): $ROOT/dist/softphone-sip-${VERSION}-1.noarch.rpm"; fi
